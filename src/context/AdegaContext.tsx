@@ -740,7 +740,8 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // 1. Tenta API local / backend
       try {
         const res = await fetch('/api/users');
-        if (res.ok) {
+        const ct = res.headers.get('content-type');
+        if (res.ok && ct && ct.includes('application/json')) {
           const data = await res.json();
           if (data && Array.isArray(data.users) && data.users.length > 0) {
             fetchedUsers = data.users;
@@ -832,6 +833,129 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             setSystemLogoState(cloudLogo);
             localStorage.setItem('adegaswg_system_logo', cloudLogo);
           }
+        }
+      } catch (e) {}
+      // 6. Carrega produtos do Supabase
+      try {
+        let fetchedProducts: Product[] = [];
+        try {
+          const res = await fetch('/api/products');
+          const ct = res.headers.get('content-type');
+          if (res.ok && ct && ct.includes('application/json')) {
+            const data = await res.json();
+            if (data && Array.isArray(data.products) && data.products.length > 0) {
+              fetchedProducts = data.products;
+            }
+          }
+        } catch {}
+
+        if (fetchedProducts.length === 0) {
+          const sb = getSupabaseClient();
+          if (sb) {
+            const { data, error } = await sb.from('produtos').select('*').order('name');
+            if (!error && Array.isArray(data) && data.length > 0) {
+              fetchedProducts = data.map((p: any) => ({
+                id: p.id,
+                name: p.name,
+                barcode: p.barcode,
+                category: p.category,
+                subcategory: p.subcategory,
+                price: Number(p.price),
+                costPrice: Number(p.cost_price || 0),
+                stockUnits: Number(p.stock_units || 0),
+                image: p.image,
+                isFractionable: Boolean(p.is_fractionable),
+                bottleVolumeMl: p.bottle_volume_ml,
+                doseVolumeMl: p.dose_volume_ml,
+                pricePerDose: p.price_per_dose ? Number(p.price_per_dose) : undefined,
+                openBottleVolumeMl: p.open_bottle_volume_ml,
+                isWeighed: Boolean(p.is_weighed),
+                pricePerKg: p.price_per_kg ? Number(p.price_per_kg) : undefined,
+                minStockAlert: p.min_stock_alert ?? 5,
+                ncm: p.ncm,
+                cest: p.cest,
+                cfop: p.cfop,
+                cstIcms: p.cst_icms,
+              }));
+            }
+          }
+        }
+
+        if (fetchedProducts.length > 0) {
+          setProducts((prev) => {
+            const map = new Map<string, Product>();
+            prev.forEach((p) => map.set(p.id, p));
+            fetchedProducts.forEach((p) => map.set(p.id, { ...(map.get(p.id) || {}), ...p }));
+            const merged = Array.from(map.values());
+            saveToStorage(STORAGE_KEYS.PRODUCTS, merged);
+            return merged;
+          });
+        }
+      } catch (e) {}
+
+      // 7. Carrega pedidos / vendas do Supabase
+      try {
+        let fetchedOrders: Order[] = [];
+        try {
+          const res = await fetch('/api/orders');
+          const ct = res.headers.get('content-type');
+          if (res.ok && ct && ct.includes('application/json')) {
+            const data = await res.json();
+            if (data && Array.isArray(data.orders) && data.orders.length > 0) {
+              fetchedOrders = data.orders;
+            }
+          }
+        } catch {}
+
+        if (fetchedOrders.length === 0) {
+          const sb = getSupabaseClient();
+          if (sb) {
+            const { data, error } = await sb
+              .from('pedidos')
+              .select('*')
+              .not('id', 'like', 'SYS_CONFIG_%')
+              .order('created_at', { ascending: false });
+
+            if (!error && Array.isArray(data) && data.length > 0) {
+              fetchedOrders = data.map((row: any) => ({
+                id: row.id,
+                code: row.code || (row.nfce_number ? `#${row.nfce_number}` : `#${row.id.replace(/\D/g, '') || row.id}`),
+                storeId: row.store_id || 'store-1',
+                createdAt: row.created_at,
+                items: Array.isArray(row.items) ? row.items : [],
+                subtotal: Number(row.total || 0) + Number(row.discount || 0),
+                discount: Number(row.discount || 0),
+                serviceFee: 0,
+                deliveryFee: 0,
+                total: Number(row.total || 0),
+                payment: {
+                  method: row.payment_method || 'DINHEIRO',
+                  amount: Number(row.total || 0),
+                },
+                status: row.status || 'COMPLETED',
+                orderType: row.type || row.order_type || 'PDV_BALCAO',
+                customerName: row.customer_name,
+                customerCpf: row.customer_cpf,
+                operatorName: row.operator_name || 'Operador',
+                nfceKey: row.nfce_key,
+              }));
+            }
+          }
+        }
+
+        if (fetchedOrders.length > 0) {
+          setOrders((prev) => {
+            const map = new Map<string, Order>();
+            prev.filter((o) => !o.id?.startsWith('SYS_CONFIG_')).forEach((o) => map.set(o.id, o));
+            fetchedOrders.forEach((o) => map.set(o.id, { ...(map.get(o.id) || {}), ...o }));
+            const merged = Array.from(map.values()).sort((a, b) => {
+              const tA = new Date(a.createdAt).getTime() || 0;
+              const tB = new Date(b.createdAt).getTime() || 0;
+              return tB - tA;
+            });
+            saveToStorage(STORAGE_KEYS.ORDERS, merged);
+            return merged;
+          });
         }
       } catch (e) {}
     };
@@ -1249,6 +1373,45 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
     }
     setNotifications((prev) => [`Produto "${product.name}" cadastrado com sucesso!`, ...prev]);
+
+    // Persistência em nuvem no Supabase
+    try {
+      fetch('/api/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(product),
+      }).catch(() => {});
+    } catch {}
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      sb.from('produtos')
+        .upsert({
+          id: product.id,
+          name: product.name,
+          barcode: product.barcode || `AUTO-${product.id}`,
+          category: product.category || 'GERAL',
+          subcategory: product.subcategory || null,
+          price: Number(product.price) || 0,
+          cost_price: Number(product.costPrice) || 0,
+          stock_units: Number(product.stockUnits) || 0,
+          image: product.image || null,
+          is_fractionable: Boolean(product.isFractionable),
+          bottle_volume_ml: product.bottleVolumeMl || null,
+          dose_volume_ml: product.doseVolumeMl || null,
+          price_per_dose: product.pricePerDose || null,
+          open_bottle_volume_ml: product.openBottleVolumeMl || null,
+          is_weighed: Boolean(product.isWeighed),
+          price_per_kg: product.pricePerKg || null,
+          min_stock_alert: product.minStockAlert ?? 5,
+          ncm: product.ncm || '2208.90.00',
+          cest: product.cest || null,
+          cfop: product.cfop || '5.405',
+          cst_icms: product.cstIcms || '500',
+          updated_at: new Date().toISOString(),
+        })
+        .then(() => {}, (err) => console.warn('[Supabase addProduct Error]', err));
+    }
   };
 
   const updateProduct = (product: Product) => {
@@ -1258,6 +1421,45 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return updated;
     });
     setNotifications((prev) => [`Produto "${product.name}" atualizado com sucesso.`, ...prev]);
+
+    // Persistência em nuvem no Supabase
+    try {
+      fetch('/api/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(product),
+      }).catch(() => {});
+    } catch {}
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      sb.from('produtos')
+        .upsert({
+          id: product.id,
+          name: product.name,
+          barcode: product.barcode || `AUTO-${product.id}`,
+          category: product.category || 'GERAL',
+          subcategory: product.subcategory || null,
+          price: Number(product.price) || 0,
+          cost_price: Number(product.costPrice) || 0,
+          stock_units: Number(product.stockUnits) || 0,
+          image: product.image || null,
+          is_fractionable: Boolean(product.isFractionable),
+          bottle_volume_ml: product.bottleVolumeMl || null,
+          dose_volume_ml: product.doseVolumeMl || null,
+          price_per_dose: product.pricePerDose || null,
+          open_bottle_volume_ml: product.openBottleVolumeMl || null,
+          is_weighed: Boolean(product.isWeighed),
+          price_per_kg: product.pricePerKg || null,
+          min_stock_alert: product.minStockAlert ?? 5,
+          ncm: product.ncm || '2208.90.00',
+          cest: product.cest || null,
+          cfop: product.cfop || '5.405',
+          cst_icms: product.cstIcms || '500',
+          updated_at: new Date().toISOString(),
+        })
+        .then(() => {}, (err) => console.warn('[Supabase updateProduct Error]', err));
+    }
   };
 
   const deleteProduct = (productId: string) => {
@@ -1269,6 +1471,15 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
     if (prod) {
       setNotifications((prev) => [`Produto "${prod.name}" removido do catálogo.`, ...prev]);
+    }
+
+    try {
+      fetch(`/api/products/${productId}`, { method: 'DELETE' }).catch(() => {});
+    } catch {}
+
+    const sb = getSupabaseClient();
+    if (sb) {
+      sb.from('produtos').delete().eq('id', productId).then(() => {}, () => {});
     }
   };
 
@@ -1929,17 +2140,55 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setDocumentosFiscais((prev) => [docCompleto, ...prev]);
 
     // Sincronização em segundo plano com o backend Supabase
+    const dbOrderPayload = {
+      id: newOrder.id,
+      customer_name: newOrder.customerName || null,
+      customer_cpf: newOrder.customerCpf || null,
+      items: newOrder.items || [],
+      total: Number(newOrder.total) || 0,
+      discount: Number(newOrder.discount) || 0,
+      payment_method: newOrder.payment?.method || 'DINHEIRO',
+      status: newOrder.status || 'COMPLETED',
+      type: newOrder.orderType || 'PDV_BALCAO',
+      nfce_number: newOrder.code ? String(newOrder.code).replace(/\D/g, '') : null,
+      nfce_key: newOrder.nfceKey || null,
+      created_at: new Date().toISOString(),
+    };
+
+    // 1. Persistência direta no Supabase (garante sincronização automática tanto na Vercel quanto local)
+    const sb = getSupabaseClient();
+    if (sb) {
+      sb.from('pedidos')
+        .upsert(dbOrderPayload)
+        .then(
+          ({ error }) => {
+            if (error) console.warn('[Supabase Order Error]', error.message);
+          },
+          (err) => console.warn('[Supabase Order Error]', err)
+        );
+
+      if (Array.isArray(newOrder.items)) {
+        newOrder.items.forEach((item) => {
+          if (item.product && item.product.id) {
+            const currentProd = products.find((p) => p.id === item.product.id);
+            const newUnits = currentProd ? currentProd.stockUnits : Math.max(0, (item.product.stockUnits || 0) - (item.quantity || 1));
+            sb.from('produtos')
+              .update({ stock_units: newUnits, updated_at: new Date().toISOString() })
+              .eq('id', item.product.id)
+              .then(() => {}, () => {});
+          }
+        });
+      }
+    }
+
+    // 2. Se backend local estiver rodando, notifica também via API
     try {
       fetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newOrder),
-      }).catch(() => {
-        // Modo offline / local seguro
-      });
-    } catch {
-      // Falha silenciosa
-    }
+      }).catch(() => {});
+    } catch {}
 
     return newOrder;
   };
@@ -2356,8 +2605,22 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const table = tables.find((t) => t.id === tableId);
     if (!table || table.totalAmount <= 0) return null;
 
+    const baseProduct: Product = products[0] || {
+      id: 'prod-servico-mesa',
+      name: `Consumo Mesa ${table.number}`,
+      barcode: `SRV-MESA-${table.number}`,
+      category: 'SERVICOS',
+      price: table.totalAmount,
+      costPrice: 0,
+      stockUnits: 1,
+      minStockAlert: 0,
+      ncm: '00000000',
+      cfop: '5.933',
+      cstIcms: '000',
+    };
+
     const dummyItem: CartItem = {
-      product: products[0],
+      product: baseProduct,
       quantity: 1,
       isDose: false,
       unitPrice: table.totalAmount,
@@ -2449,8 +2712,22 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const com = comandas.find((c) => c.id === comandaId);
     if (!com || com.totalAmount <= 0) return null;
 
+    const baseProduct: Product = products[0] || {
+      id: 'prod-servico-comanda',
+      name: `Consumo Comanda #${com.number}`,
+      barcode: `SRV-CMD-${com.number}`,
+      category: 'SERVICOS',
+      price: com.totalAmount,
+      costPrice: 0,
+      stockUnits: 1,
+      minStockAlert: 0,
+      ncm: '00000000',
+      cfop: '5.933',
+      cstIcms: '000',
+    };
+
     const dummyItem: CartItem = {
-      product: products[0],
+      product: baseProduct,
       quantity: 1,
       isDose: false,
       unitPrice: com.totalAmount,

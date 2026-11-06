@@ -44,11 +44,11 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
     return orders.filter(order => {
       // Busca texto
       const matchesSearch = 
-        order.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (order.code || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         (order.customerName && order.customerName.toLowerCase().includes(searchTerm.toLowerCase())) ||
         (order.customerCpf && order.customerCpf.includes(searchTerm)) ||
         (order.nfceKey && order.nfceKey.includes(searchTerm)) ||
-        order.operatorName.toLowerCase().includes(searchTerm.toLowerCase());
+        (order.operatorName || '').toLowerCase().includes(searchTerm.toLowerCase());
 
       // Filtro Status
       let matchesStatus = true;
@@ -84,14 +84,16 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
 
     // Inicializa os itens para seleção
     const initialItemsState: typeof itensDevolucao = {};
-    order.items.forEach(it => {
-      initialItemsState[it.product.id] = {
-        selecionado: true,
-        quantidade: it.quantity,
-        motivo: 'DESISTENCIA_ARREPENDIMENTO',
-        destino: 'RETORNO_ESTOQUE',
-        detalhes: '',
-      };
+    (order.items || []).forEach(it => {
+      if (it?.product?.id) {
+        initialItemsState[it.product.id] = {
+          selecionado: true,
+          quantidade: it.quantity || 1,
+          motivo: 'DESISTENCIA_ARREPENDIMENTO',
+          destino: 'RETORNO_ESTOQUE',
+          detalhes: '',
+        };
+      }
     });
     setItensDevolucao(initialItemsState);
   };
@@ -100,8 +102,8 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
   const handleConfirmarDevolucao = () => {
     if (!devolucaoOrderModal) return;
 
-    const itensParaDevolver = devolucaoOrderModal.items
-      .filter(it => itensDevolucao[it.product.id]?.selecionado && itensDevolucao[it.product.id]?.quantidade > 0)
+    const itensParaDevolver = (devolucaoOrderModal.items || [])
+      .filter(it => it?.product?.id && itensDevolucao[it.product.id]?.selecionado && itensDevolucao[it.product.id]?.quantidade > 0)
       .map(it => {
         const itemConfig = itensDevolucao[it.product.id];
         return {
@@ -324,11 +326,11 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                           )}
                         </td>
                         <td className="py-3.5 px-4">
-                          <div className="max-w-[200px] truncate text-zinc-300" title={order.items.map(i => `${i.quantity}x ${i.product.name}`).join(', ')}>
-                            {order.items.map(i => `${i.quantity}x ${i.product.name}`).join(', ')}
+                          <div className="max-w-[200px] truncate text-zinc-300" title={(order.items || []).map(i => `${i?.quantity || 1}x ${i?.product?.name || 'Item'}`).join(', ')}>
+                            {(order.items || []).map(i => `${i?.quantity || 1}x ${i?.product?.name || 'Item'}`).join(', ')}
                           </div>
                           <span className="text-[10px] text-zinc-500">
-                            ({order.items.length} {order.items.length === 1 ? 'item' : 'itens'})
+                            ({(order.items || []).length} {(order.items || []).length === 1 ? 'item' : 'itens'})
                           </span>
                         </td>
                         <td className="py-3.5 px-4 font-bold text-white whitespace-nowrap">
@@ -788,16 +790,16 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                   <span>TOTAL</span>
                 </div>
                 <div className="divide-y divide-zinc-900 pt-1">
-                  {selectedOrderDetails.items.map((it, idx) => (
+                  {(selectedOrderDetails.items || []).map((it, idx) => (
                     <div key={idx} className="py-1.5 flex justify-between">
                       <div>
-                        <div className="font-bold text-white">{it.quantity}x {it.product.name}</div>
+                        <div className="font-bold text-white">{it.quantity || 1}x {it.product?.name || 'Item'}</div>
                         <div className="text-[10px] text-zinc-500">
-                          {it.isDose ? 'Dose Fracionada' : 'Garrafa Fechada'} @ R$ {(it.unitPrice || (it.totalPrice / it.quantity)).toFixed(2)}
+                          {it.isDose ? 'Dose Fracionada' : 'Garrafa Fechada'} @ R$ {(it.unitPrice || (it.totalPrice / (it.quantity || 1)) || 0).toFixed(2)}
                         </div>
                       </div>
                       <div className="font-bold text-white">
-                        R$ {it.totalPrice.toFixed(2)}
+                        R$ {(it.totalPrice || 0).toFixed(2)}
                       </div>
                     </div>
                   ))}
@@ -807,23 +809,23 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
               <div className="border-t border-zinc-800 pt-2 space-y-1">
                 <div className="flex justify-between">
                   <span>Subtotal:</span>
-                  <span>R$ {selectedOrderDetails.subtotal.toFixed(2)}</span>
+                  <span>R$ {(selectedOrderDetails.subtotal || 0).toFixed(2)}</span>
                 </div>
-                {selectedOrderDetails.serviceFee > 0 && (
+                {(selectedOrderDetails.serviceFee || 0) > 0 && (
                   <div className="flex justify-between text-zinc-400">
                     <span>Taxa de Serviço (10%):</span>
-                    <span>R$ {selectedOrderDetails.serviceFee.toFixed(2)}</span>
+                    <span>R$ {(selectedOrderDetails.serviceFee || 0).toFixed(2)}</span>
                   </div>
                 )}
-                {selectedOrderDetails.deliveryFee > 0 && (
+                {(selectedOrderDetails.deliveryFee || 0) > 0 && (
                   <div className="flex justify-between text-zinc-400">
                     <span>Taxa de Entrega:</span>
-                    <span>R$ {selectedOrderDetails.deliveryFee.toFixed(2)}</span>
+                    <span>R$ {(selectedOrderDetails.deliveryFee || 0).toFixed(2)}</span>
                   </div>
                 )}
                 <div className="flex justify-between font-bold text-sm text-white pt-1 border-t border-zinc-800">
                   <span>TOTAL PAGO:</span>
-                  <span className="text-emerald-400">R$ {selectedOrderDetails.total.toFixed(2)}</span>
+                  <span className="text-emerald-400">R$ {(selectedOrderDetails.total || 0).toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between text-[11px] text-zinc-400">
                   <span>Forma:</span>

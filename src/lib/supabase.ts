@@ -44,7 +44,8 @@ export async function checkBackendSupabaseStatus(): Promise<{
 }> {
   try {
     const res = await fetch('/api/supabase/status');
-    if (res.ok) {
+    const ct = res.headers.get('content-type');
+    if (res.ok && ct && ct.includes('application/json')) {
       return await res.json();
     }
   } catch (err) {

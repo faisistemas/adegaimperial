@@ -72,7 +72,8 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ products, orders, users, customers, tables, comandas }),
       });
-      if (res.ok) {
+      const ct = res.headers.get('content-type');
+      if (res.ok && ct && ct.includes('application/json')) {
         const data = await res.json();
         if (data.synced) {
           syncedSuccess = true;
@@ -95,12 +96,12 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
             const formattedProducts = products.map((p) => ({
               id: p.id,
               name: p.name,
-              barcode: p.barcode,
-              category: p.category,
+              barcode: p.barcode || `BAR-${p.id}`,
+              category: p.category || 'GERAL',
               subcategory: p.subcategory || null,
-              price: p.price,
-              cost_price: p.costPrice || 0,
-              stock_units: p.stockUnits || 0,
+              price: Number(p.price) || 0,
+              cost_price: Number(p.costPrice) || 0,
+              stock_units: Number(p.stockUnits) || 0,
               image: p.image || null,
               is_fractionable: p.isFractionable ?? false,
               bottle_volume_ml: p.bottleVolumeMl || null,
@@ -121,31 +122,26 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
           }
 
           if (orders && orders.length > 0) {
-            const formattedOrders = orders.map((o) => ({
-              id: o.id,
-              code: o.code,
-              store_id: o.storeId || 'store-1',
-              created_at: o.createdAt || new Date().toISOString(),
-              subtotal: o.subtotal || 0,
-              discount: o.discount || 0,
-              service_fee: o.serviceFee || 0,
-              delivery_fee: o.deliveryFee || 0,
-              total: o.total || 0,
-              status: o.status || 'COMPLETED',
-              order_type: o.orderType || 'PDV_BALCAO',
-              table_number: o.tableNumber || null,
-              comanda_number: o.comandaNumber || null,
-              customer_name: o.customerName || null,
-              customer_cpf: o.customerCpf || null,
-              operator_name: o.operatorName || null,
-              nfce_key: o.nfceKey || null,
-              nfce_protocol: o.nfceProtocol || null,
-              payment_method: o.paymentMethod || null,
-              payment_details: o.paymentDetails || null,
-              items: o.items || [],
-            }));
-            const { error: oErr } = await sb.from('pedidos').upsert(formattedOrders);
-            if (!oErr) oCount = formattedOrders.length;
+            const formattedOrders = orders
+              .filter((o) => !o.id?.startsWith('SYS_CONFIG_'))
+              .map((o) => ({
+                id: o.id,
+                customer_name: o.customerName || null,
+                customer_cpf: o.customerCpf || null,
+                items: o.items || [],
+                total: Number(o.total) || 0,
+                discount: Number(o.discount) || 0,
+                payment_method: o.payment?.method || (o as any).paymentMethod || 'DINHEIRO',
+                status: o.status || 'COMPLETED',
+                type: o.orderType || (o as any).type || 'PDV_BALCAO',
+                nfce_number: o.code ? String(o.code).replace(/\D/g, '') : null,
+                nfce_key: o.nfceKey || null,
+                created_at: o.createdAt ? new Date(o.createdAt).toISOString() : new Date().toISOString(),
+              }));
+            if (formattedOrders.length > 0) {
+              const { error: oErr } = await sb.from('pedidos').upsert(formattedOrders);
+              if (!oErr) oCount = formattedOrders.length;
+            }
           }
 
           if (users && users.length > 0) {
