@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
 import { getSupabaseServerClient, getSupabaseConfigStatus } from './server/supabase';
 
+dotenv.config({ path: '.env.local' });
 dotenv.config();
 
 async function startServer() {

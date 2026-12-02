@@ -239,7 +239,16 @@ const AppContent: React.FC = () => {
     );
   }
 
-  return <MainLayout />;
+  return (
+    <MainLayout
+      onOpenSalesPage={() => {
+        if (typeof window !== 'undefined') {
+          window.history.pushState({}, '', '/vendas');
+        }
+        setViewMode('SALES_PAGE');
+      }}
+    />
+  );
 };
 
 export default function App() {
