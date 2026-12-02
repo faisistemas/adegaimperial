@@ -1237,54 +1237,105 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  // Helper compartilhado para persistir alterações de estoque no Supabase / API local
+  const syncProductsStockToCloud = async (updatedProducts: Product[]) => {
+    if (!updatedProducts || updatedProducts.length === 0) return;
+
+    const sb = getSupabaseClient();
+    for (const prod of updatedProducts) {
+      let syncedViaApi = false;
+      try {
+        const res = await fetch('/api/products', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(prod),
+        });
+        const ct = res.headers.get('content-type');
+        if (res.ok && ct && ct.includes('application/json')) {
+          const data = await res.json();
+          if (data?.success) syncedViaApi = true;
+        }
+      } catch {}
+
+      if (!syncedViaApi && sb) {
+        try {
+          const { error } = await sb
+            .from('produtos')
+            .update({
+              stock_units: Math.max(0, Number(prod.stockUnits) || 0),
+              open_bottle_volume_ml: prod.openBottleVolumeMl ?? null,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', prod.id);
+          if (error) console.warn('[Supabase Stock Update Error]', error.message);
+        } catch (err) {
+          console.warn('[Supabase Stock Update Error]', err);
+        }
+      }
+    }
+  };
+
+  // Cálculo puro do débito de dose em garrafa aberta/lacrada (reutilizado por debitDoseStock e completeSale)
+  const computeDoseDeduction = (
+    prod: Product,
+    dosesCount: number,
+    orderId?: string,
+    operatorName?: string
+  ): { updatedProduct: Product; audit: DoseAuditLog } => {
+    const doseMl = prod.doseVolumeMl || 50;
+    const totalMlNeeded = dosesCount * doseMl;
+    let currentOpenMl = prod.openBottleVolumeMl ?? (prod.bottleVolumeMl || 1000);
+    let sealedUnits = prod.stockUnits;
+    const bottleCapacity = prod.bottleVolumeMl || 1000;
+
+    if (currentOpenMl >= totalMlNeeded) {
+      currentOpenMl -= totalMlNeeded;
+    } else {
+      const deficit = totalMlNeeded - currentOpenMl;
+      if (sealedUnits > 0) {
+        sealedUnits -= 1;
+        currentOpenMl = Math.max(0, bottleCapacity - deficit);
+      } else {
+        currentOpenMl = 0;
+      }
+    }
+
+    const audit: DoseAuditLog = {
+      id: `aud-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      productId: prod.id,
+      productName: prod.name,
+      volumeDoseMl: totalMlNeeded,
+      remainingBottleMl: currentOpenMl,
+      bottleTotalMl: bottleCapacity,
+      timestamp:
+        new Date().toLocaleDateString('pt-BR') +
+        ' ' +
+        new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+      operatorName: operatorName || currentUser.name,
+      orderId,
+      type: 'SALE',
+      notes: `${dosesCount} dose(s) de ${doseMl}ml debitada(s) com sucesso.`,
+    };
+
+    return {
+      updatedProduct: {
+        ...prod,
+        stockUnits: sealedUnits,
+        openBottleVolumeMl: currentOpenMl,
+      },
+      audit,
+    };
+  };
+
   // Fracionamento de Doses
   const debitDoseStock = (productId: string, dosesCount: number, orderId?: string, operatorName?: string) => {
-    setProducts((prev) =>
-      prev.map((prod) => {
-        if (prod.id !== productId || !prod.isFractionable) return prod;
+    const target = products.find((prod) => prod.id === productId && prod.isFractionable);
+    if (!target) return;
 
-        const doseMl = prod.doseVolumeMl || 50;
-        const totalMlNeeded = dosesCount * doseMl;
-        let currentOpenMl = prod.openBottleVolumeMl ?? (prod.bottleVolumeMl || 1000);
-        let sealedUnits = prod.stockUnits;
-        const bottleCapacity = prod.bottleVolumeMl || 1000;
-
-        if (currentOpenMl >= totalMlNeeded) {
-          currentOpenMl -= totalMlNeeded;
-        } else {
-          // A garrafa atual não é suficiente: zera ela e abre uma nova garrafa lacrada do estoque
-          const deficit = totalMlNeeded - currentOpenMl;
-          if (sealedUnits > 0) {
-            sealedUnits -= 1;
-            currentOpenMl = bottleCapacity - deficit;
-          } else {
-            currentOpenMl = 0;
-          }
-        }
-
-        // Registrar auditoria
-        const newAudit: DoseAuditLog = {
-          id: `aud-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-          productId: prod.id,
-          productName: prod.name,
-          volumeDoseMl: totalMlNeeded,
-          remainingBottleMl: currentOpenMl,
-          bottleTotalMl: bottleCapacity,
-          timestamp: new Date().toLocaleDateString('pt-BR') + ' ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-          operatorName: operatorName || currentUser.name,
-          orderId,
-          type: 'SALE',
-          notes: `${dosesCount} dose(s) de ${doseMl}ml debitada(s) com sucesso.`,
-        };
-        setDoseAuditLogs((audits) => [newAudit, ...audits]);
-
-        return {
-          ...prod,
-          stockUnits: sealedUnits,
-          openBottleVolumeMl: currentOpenMl,
-        };
-      })
-    );
+    const { updatedProduct, audit } = computeDoseDeduction(target, dosesCount, orderId, operatorName);
+    setProducts((prev) => prev.map((prod) => (prod.id === productId ? updatedProduct : prod)));
+    setDoseAuditLogs((audits) => [audit, ...audits]);
+    void syncProductsStockToCloud([updatedProduct]);
   };
 
   const recordDoseLoss = (productId: string, ml: number, reason: 'WASTE' | 'TASTING', notes: string) => {
@@ -1333,6 +1384,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       saveToStorage(STORAGE_KEYS.PRODUCTS, updated);
       return updated;
     });
+    void syncProductsStockToCloud([{ ...prod, stockUnits: saldoPosterior }]);
 
     registrarMovimentacaoEstoque({
       lojaId: activeStore.id,
@@ -1968,7 +2020,11 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       nfceProtocol: protocol,
     };
 
-    // Debitar estoque de garrafas, doses, combos e chopp
+    // Debitar estoque de garrafas, doses, combos e chopp de forma síncrona para persistir corretamente
+    const workingProducts = new Map<string, Product>(products.map((p) => [p.id, { ...p }]));
+    const changedProductIds = new Set<string>();
+    const saleDoseAudits: DoseAuditLog[] = [];
+
     items.forEach((item) => {
       // 1. Verifica se o produto vendido é um combo com Ficha Técnica
       const ficha = fichasTecnicas.find(
@@ -1979,15 +2035,40 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // Baixa automática de múltiplos insumos (Engenharia do Combo/Copão)
         ficha.itens.forEach(insumo => {
           const qtdNecessaria = insumo.quantidadeConsumida * item.quantity;
+          const targetProd = workingProducts.get(insumo.insumoProdutoId);
+          if (!targetProd) return;
+
           if (insumo.unidadeDesconto === 'ML') {
-            debitDoseStock(insumo.insumoProdutoId, qtdNecessaria / 50, newOrder.id, currentUser.name);
+            const { updatedProduct, audit } = computeDoseDeduction(
+              targetProd,
+              qtdNecessaria / 50,
+              newOrder.id,
+              currentUser.name
+            );
+            workingProducts.set(targetProd.id, updatedProduct);
+            saleDoseAudits.push(audit);
           } else {
-            setProducts(prev => prev.map(p => p.id === insumo.insumoProdutoId ? { ...p, stockUnits: Math.max(0, p.stockUnits - qtdNecessaria) } : p));
+            workingProducts.set(targetProd.id, {
+              ...targetProd,
+              stockUnits: Math.max(0, targetProd.stockUnits - qtdNecessaria),
+            });
           }
+          changedProductIds.add(targetProd.id);
         });
       } else if (item.isDose && item.product.isFractionable) {
         // 2. Venda fracionada de dose avulsa
-        debitDoseStock(item.product.id, item.quantity, newOrder.id, currentUser.name);
+        const targetProd = workingProducts.get(item.product.id);
+        if (targetProd && targetProd.isFractionable) {
+          const { updatedProduct, audit } = computeDoseDeduction(
+            targetProd,
+            item.quantity,
+            newOrder.id,
+            currentUser.name
+          );
+          workingProducts.set(targetProd.id, updatedProduct);
+          saleDoseAudits.push(audit);
+          changedProductIds.add(targetProd.id);
+        }
       } else if (item.product.id === 'prod-chopp-ipa' || item.product.name.toLowerCase().includes('chopp')) {
         // 3. Venda de Chopp (com dedução de perda de espuma)
         const tap = torneirasChopp[0];
@@ -1996,9 +2077,13 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       } else if (!item.weightKg) {
         // 4. Venda de produto unitário padrão
-        setProducts((prev) =>
-          prev.map((p) => (p.id === item.product.id ? { ...p, stockUnits: Math.max(0, p.stockUnits - item.quantity) } : p))
-        );
+        const targetProd = workingProducts.get(item.product.id) || { ...item.product };
+        const nextUnits = Math.max(0, (Number(targetProd.stockUnits) || 0) - (Number(item.quantity) || 0));
+        workingProducts.set(targetProd.id, {
+          ...targetProd,
+          stockUnits: nextUnits,
+        });
+        changedProductIds.add(targetProd.id);
       }
 
       // 5. Gestão de Vasilhames Retornáveis
@@ -2009,6 +2094,20 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         } : v));
       }
     });
+
+    const changedProductsList: Product[] = Array.from(changedProductIds)
+      .map((id) => workingProducts.get(id))
+      .filter((p): p is Product => Boolean(p));
+
+    if (changedProductIds.size > 0) {
+      const nextProductsState = products.map((p) => workingProducts.get(p.id) || p);
+      setProducts(nextProductsState);
+      saveToStorage(STORAGE_KEYS.PRODUCTS, nextProductsState);
+    }
+
+    if (saleDoseAudits.length > 0) {
+      setDoseAuditLogs((audits) => [...saleDoseAudits, ...audits]);
+    }
 
     // Atualizar sessão do caixa (suporte a pagamento único ou múltiplos pagamentos)
     if (cashSession.isOpen) {
@@ -2155,40 +2254,42 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       created_at: new Date().toISOString(),
     };
 
-    // 1. Persistência direta no Supabase (garante sincronização automática tanto na Vercel quanto local)
-    const sb = getSupabaseClient();
-    if (sb) {
-      sb.from('pedidos')
-        .upsert(dbOrderPayload)
-        .then(
-          ({ error }) => {
-            if (error) console.warn('[Supabase Order Error]', error.message);
-          },
-          (err) => console.warn('[Supabase Order Error]', err)
-        );
-
-      if (Array.isArray(newOrder.items)) {
-        newOrder.items.forEach((item) => {
-          if (item.product && item.product.id) {
-            const currentProd = products.find((p) => p.id === item.product.id);
-            const newUnits = currentProd ? currentProd.stockUnits : Math.max(0, (item.product.stockUnits || 0) - (item.quantity || 1));
-            sb.from('produtos')
-              .update({ stock_units: newUnits, updated_at: new Date().toISOString() })
-              .eq('id', item.product.id)
-              .then(() => {}, () => {});
-          }
+    // Persistência sem condição de corrida: tenta API local primeiro; se indisponível (ex: Vercel estático), persiste direto no Supabase
+    void (async () => {
+      let syncedViaApi = false;
+      try {
+        const res = await fetch('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...newOrder, stockUpdates: changedProductsList }),
         });
-      }
-    }
+        const ct = res.headers.get('content-type');
+        if (res.ok && ct && ct.includes('application/json')) {
+          const data = await res.json();
+          if (data?.success) syncedViaApi = true;
+        }
+      } catch {}
 
-    // 2. Se backend local estiver rodando, notifica também via API
-    try {
-      fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newOrder),
-      }).catch(() => {});
-    } catch {}
+      if (!syncedViaApi) {
+        const sb = getSupabaseClient();
+        if (sb) {
+          const { error: orderErr } = await sb.from('pedidos').upsert(dbOrderPayload);
+          if (orderErr) console.warn('[Supabase Order Error]', orderErr.message);
+
+          for (const updatedProd of changedProductsList) {
+            const { error: stockErr } = await sb
+              .from('produtos')
+              .update({
+                stock_units: Math.max(0, Number(updatedProd.stockUnits) || 0),
+                open_bottle_volume_ml: updatedProd.openBottleVolumeMl ?? null,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', updatedProd.id);
+            if (stockErr) console.warn('[Supabase Stock Error]', stockErr.message);
+          }
+        }
+      }
+    })();
 
     return newOrder;
   };
@@ -2237,12 +2338,18 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       // Se o destino for RETORNO_ESTOQUE, devolve as unidades físicas ao estoque
       if (itemDev.destino === 'RETORNO_ESTOQUE') {
-        setProducts(prev => prev.map(p => {
-          if (p.id === itemDev.produtoId) {
-            return { ...p, stockUnits: p.stockUnits + itemDev.quantidade };
-          }
-          return p;
-        }));
+        const currentProd = products.find(p => p.id === itemDev.produtoId);
+        const updatedProd = currentProd
+          ? { ...currentProd, stockUnits: currentProd.stockUnits + itemDev.quantidade }
+          : null;
+        setProducts(prev => prev.map(p => (
+          p.id === itemDev.produtoId
+            ? { ...p, stockUnits: p.stockUnits + itemDev.quantidade }
+            : p
+        )));
+        if (updatedProd) {
+          void syncProductsStockToCloud([updatedProd]);
+        }
 
         // Registrar no Kardex de movimentações de estoque
         registrarMovimentacaoEstoque({

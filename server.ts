@@ -280,7 +280,23 @@ async function startServer() {
       }
 
       // Sincroniza / atualiza os produtos vendidos na tabela produtos do Supabase
-      if (Array.isArray(order.items) && order.items.length > 0) {
+      if (Array.isArray(order.stockUpdates)) {
+        for (const p of order.stockUpdates) {
+          if (!p || !p.id) continue;
+          try {
+            await supabase
+              .from('produtos')
+              .update({
+                stock_units: Math.max(0, Number(p.stockUnits) || 0),
+                open_bottle_volume_ml: p.openBottleVolumeMl ?? null,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', p.id);
+          } catch (errProd: any) {
+            console.warn('[Sync Stock Warning]', errProd.message);
+          }
+        }
+      } else if (Array.isArray(order.items) && order.items.length > 0) {
         for (const item of order.items) {
           if (item.product && item.product.id) {
             const p = item.product;
