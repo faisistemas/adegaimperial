@@ -458,14 +458,19 @@ async function startServer() {
       const formatted = (data || []).map((c: any) => ({
         id: c.id,
         name: c.name,
-        cpfCnpj: c.cpf_cnpj,
-        phone: c.phone,
-        email: c.email,
-        address: c.address,
+        cpf: c.cpf_cnpj || '',
+        phone: c.phone || '',
+        email: c.email || '',
+        logradouro: c.address || '',
         totalSpent: Number(c.total_spent || 0),
         ordersCount: Number(c.orders_count || 0),
-        creditBalance: Number(c.credit_balance || 0),
+        saldoCreditoAtual: Number(c.credit_balance || 0),
+        limiteCredito: Number(c.credit_balance || 500),
         loyaltyPoints: Number(c.loyalty_points || 0),
+        status: 'ATIVO',
+        nivelFidelidade: 'BRONZE',
+        saldoCashback: 0,
+        lastPurchaseDate: '-',
       }));
 
       return res.json({ source: 'supabase', customers: formatted });
@@ -481,16 +486,19 @@ async function startServer() {
     if (!supabase) return res.status(200).json({ savedLocal: true });
 
     try {
+      const formattedAddress =
+        customer.address ||
+        [customer.logradouro, customer.numero, customer.bairro, customer.cidade].filter(Boolean).join(', ');
       const dbCustomer = {
         id: customer.id || `cust-${Date.now()}`,
         name: customer.name,
-        cpf_cnpj: customer.cpfCnpj || null,
+        cpf_cnpj: customer.cpf || customer.cnpj || customer.cpfCnpj || null,
         phone: customer.phone || null,
         email: customer.email || null,
-        address: customer.address || null,
+        address: formattedAddress || null,
         total_spent: customer.totalSpent || 0,
         orders_count: customer.ordersCount || 0,
-        credit_balance: customer.creditBalance || 0,
+        credit_balance: customer.saldoCreditoAtual ?? customer.creditBalance ?? 0,
         loyalty_points: customer.loyaltyPoints || 0,
         updated_at: new Date().toISOString(),
       };

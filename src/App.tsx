@@ -44,7 +44,13 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onOpenSalesPage }) => {
 
   // Auto adjust tab if user role does not have access
   useEffect(() => {
-    const allowed = modulePermissions?.[activeTab];
+    const permissionKey =
+      activeTab === 'pdv' || activeTab === 'crm'
+        ? 'vendas'
+        : activeTab === 'multiloja' || activeTab === 'multilojas'
+        ? 'configuracoes'
+        : activeTab;
+    const allowed = modulePermissions?.[permissionKey];
     if (allowed && !allowed.includes(currentUser.role)) {
       if (currentUser.role === 'DELIVERY_COURIER') {
         setActiveTab('delivery');
@@ -54,7 +60,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onOpenSalesPage }) => {
         setActiveTab('vendas');
       }
     }
-  }, [currentUser.role, modulePermissions]);
+  }, [currentUser.role, modulePermissions, activeTab]);
 
   const renderActiveView = () => {
     switch (activeTab) {

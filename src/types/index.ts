@@ -92,6 +92,7 @@ export interface CartItem {
   product: Product;
   quantity: number;
   isDose: boolean;
+  isWholesale?: boolean;
   weightKg?: number; // Se vendido por peso
   unitPrice: number;
   discount: number;

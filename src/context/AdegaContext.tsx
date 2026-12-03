@@ -220,6 +220,7 @@ interface AdegaContextType {
   abrirNovaGarrafa: (produtoId: string) => { success: boolean; message: string };
   finalizarGarrafaAberta: (recipienteId: string) => void;
   salvarFichaTecnica: (ficha: FichaTecnicaCombo) => void;
+  excluirFichaTecnica: (produtoCompostoId: string) => void;
   venderChoppTorneira: (torneiraId: string, volumeLitros: number) => { success: boolean; message: string };
   ajustarFatorPerdaEspuma: (torneiraId: string, novoFatorPercent: number) => void;
   registrarPerdaEstoque: (
@@ -485,7 +486,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Módulo 3: Estoque Avançado, Fichas Técnicas, Lotes, Chopeiras e Cascos
   const [recipientesAbertos, setRecipientesAbertos] = useState<RecipienteAberto[]>(() => loadFromStorage(STORAGE_KEYS.RECIPIENTES_ABERTOS, INITIAL_RECIPIENTES_ABERTOS));
-  const [fichasTecnicas, setFichasTecnicas] = useState<FichaTecnicaCombo[]>(INITIAL_FICHAS_TECNICAS);
+  const [fichasTecnicas, setFichasTecnicas] = useState<FichaTecnicaCombo[]>(() => loadFromStorage(STORAGE_KEYS.FICHAS_TECNICAS, INITIAL_FICHAS_TECNICAS));
   const [torneirasChopp, setTorneirasChopp] = useState<TorneiraChopp[]>(() => loadFromStorage(STORAGE_KEYS.TORNEIRAS_CHOPP, INITIAL_TORNEIRAS_CHOPP));
   const [vasilhames, setVasilhames] = useState<VasilhameSaldo[]>(() => loadFromStorage(STORAGE_KEYS.VASILHAMES, INITIAL_VASILHAMES));
   const [produtoLotes, setProdutoLotes] = useState<ProdutoLote[]>(() => loadFromStorage(STORAGE_KEYS.PRODUTO_LOTES, INITIAL_PRODUTO_LOTES));
@@ -531,22 +532,71 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return loaded ? { ...DEFAULT_MODULE_PERMISSIONS, ...loaded } : DEFAULT_MODULE_PERMISSIONS;
   });
 
-  const updateModulePermissions = (newPermissions: Record<string, UserRole[]>) => {
-    setModulePermissionsState(newPermissions);
-    saveToStorage('adegaswg_module_permissions', newPermissions);
-
-    // Sincroniza em segundo plano no Supabase
+  // Helper compartilhado para salvar configurações globais (permissões, categorias, combos, metadados) na nuvem
+  const syncSystemConfigToSupabase = (configId: string, payload: unknown) => {
     const sb = getSupabaseClient();
-    if (sb) {
-      sb.from('pedidos')
-        .upsert({
-          id: 'SYS_CONFIG_PERMISSOES',
-          payment_method: 'SYSTEM',
-          status: 'SYSTEM_CONFIG',
-          items: newPermissions,
-        })
-        .then(() => {}, () => {});
+    if (!sb) return;
+    sb.from('pedidos')
+      .upsert({
+        id: configId,
+        payment_method: 'SYSTEM',
+        status: 'SYSTEM_CONFIG',
+        items: payload,
+      })
+      .then(
+        ({ error }) => {
+          if (error) console.warn(`[Supabase Config ${configId} Error]`, error.message);
+        },
+        (err) => console.warn(`[Supabase Config ${configId} Error]`, err)
+      );
+  };
+
+  // Extrai campos estendidos de produto que complementam o schema base da tabela produtos
+  const buildProductsMetaMap = (prods: Product[]): Record<string, Partial<Product>> => {
+    const meta: Record<string, Partial<Product>> = {};
+    prods.forEach((p) => {
+      meta[p.id] = {
+        wholesalePrice: p.wholesalePrice,
+        packagingBarcode: p.packagingBarcode,
+        tipoEmbalagem: p.tipoEmbalagem,
+        fatorConversaoEmbalagem: p.fatorConversaoEmbalagem,
+        targetMarkupPercent: p.targetMarkupPercent,
+        marginPercent: p.marginPercent,
+        maxStock: p.maxStock,
+        exigeVasilhame: p.exigeVasilhame,
+        precoCaucaoVasilhame: p.precoCaucaoVasilhame,
+      };
+    });
+    return meta;
+  };
+
+  // Calcula quantas unidades do combo podem ser montadas com o estoque atual dos insumos
+  const computeComboAvailableStock = (ficha: FichaTecnicaCombo, sourceProducts: Product[]): number => {
+    if (!ficha.itens || ficha.itens.length === 0) return 0;
+    let minUnits = Infinity;
+    for (const insumo of ficha.itens) {
+      const prod = sourceProducts.find((p) => p.id === insumo.insumoProdutoId);
+      if (!prod) continue;
+      const qtyNeeded = Number(insumo.quantidadeConsumida) || 0;
+      if (qtyNeeded <= 0) continue;
+
+      if (insumo.unidadeDesconto === 'ML') {
+        const bottleVol = prod.bottleVolumeMl || 1000;
+        const openMl = prod.openBottleVolumeMl ?? 0;
+        const totalMl = Math.max(0, Number(prod.stockUnits) || 0) * bottleVol + openMl;
+        minUnits = Math.min(minUnits, Math.floor(totalMl / qtyNeeded));
+      } else {
+        minUnits = Math.min(minUnits, Math.floor(Math.max(0, Number(prod.stockUnits) || 0) / qtyNeeded));
+      }
     }
+    return Number.isFinite(minUnits) ? Math.max(0, minUnits) : 0;
+  };
+
+  const updateModulePermissions = (newPermissions: Record<string, UserRole[]>) => {
+    const normalized: Record<string, UserRole[]> = { ...DEFAULT_MODULE_PERMISSIONS, ...newPermissions };
+    setModulePermissionsState(normalized);
+    saveToStorage('adegaswg_module_permissions', normalized);
+    syncSystemConfigToSupabase('SYS_CONFIG_PERMISSOES', normalized);
   };
 
   // Logomarca Dinâmica do Sistema
@@ -674,6 +724,10 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     saveToStorage(STORAGE_KEYS.CATEGORIES, categories);
   }, [categories]);
+
+  useEffect(() => {
+    saveToStorage(STORAGE_KEYS.FICHAS_TECNICAS, fichasTecnicas);
+  }, [fichasTecnicas]);
 
   useEffect(() => {
     saveToStorage(STORAGE_KEYS.RECIPIENTES_ABERTOS, recipientesAbertos);
@@ -835,9 +889,55 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         }
       } catch (e) {}
-      // 6. Carrega produtos do Supabase
+      // 5.5 Carrega categorias e fichas técnicas (combos) do Supabase
+      try {
+        const sb = getSupabaseClient();
+        if (sb) {
+          const { data: catRow, error: catErr } = await sb
+            .from('pedidos')
+            .select('items')
+            .eq('id', 'SYS_CONFIG_CATEGORIES')
+            .maybeSingle();
+
+          if (!catErr && catRow && Array.isArray(catRow.items) && catRow.items.length > 0) {
+            setCategories((prev) => {
+              const map = new Map<string, CategoryItem>();
+              INITIAL_CATEGORIES.forEach((c) => map.set(c.slug, c));
+              prev.forEach((c) => map.set(c.slug, c));
+              (catRow.items as CategoryItem[]).forEach((c) => {
+                if (c && c.slug) map.set(c.slug, c);
+              });
+              const merged = Array.from(map.values());
+              saveToStorage(STORAGE_KEYS.CATEGORIES, merged);
+              return merged;
+            });
+          }
+
+          const { data: fichaRow, error: fichaErr } = await sb
+            .from('pedidos')
+            .select('items')
+            .eq('id', 'SYS_CONFIG_FICHAS_TECNICAS')
+            .maybeSingle();
+
+          if (!fichaErr && fichaRow && Array.isArray(fichaRow.items)) {
+            setFichasTecnicas((prev) => {
+              const map = new Map<string, FichaTecnicaCombo>();
+              prev.forEach((f) => map.set(f.produtoCompostoId, f));
+              (fichaRow.items as FichaTecnicaCombo[]).forEach((f) => {
+                if (f && f.produtoCompostoId) map.set(f.produtoCompostoId, f);
+              });
+              const merged = Array.from(map.values());
+              saveToStorage(STORAGE_KEYS.FICHAS_TECNICAS, merged);
+              return merged;
+            });
+          }
+        }
+      } catch (e) {}
+
+      // 6. Carrega produtos do Supabase (e metadados estendidos como preço de atacado)
       try {
         let fetchedProducts: Product[] = [];
+        let productMetaMap: Record<string, Partial<Product>> = {};
         try {
           const res = await fetch('/api/products');
           const ct = res.headers.get('content-type');
@@ -849,35 +949,46 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         } catch {}
 
-        if (fetchedProducts.length === 0) {
-          const sb = getSupabaseClient();
-          if (sb) {
-            const { data, error } = await sb.from('produtos').select('*').order('name');
-            if (!error && Array.isArray(data) && data.length > 0) {
-              fetchedProducts = data.map((p: any) => ({
-                id: p.id,
-                name: p.name,
-                barcode: p.barcode,
-                category: p.category,
-                subcategory: p.subcategory,
-                price: Number(p.price),
-                costPrice: Number(p.cost_price || 0),
-                stockUnits: Number(p.stock_units || 0),
-                image: p.image,
-                isFractionable: Boolean(p.is_fractionable),
-                bottleVolumeMl: p.bottle_volume_ml,
-                doseVolumeMl: p.dose_volume_ml,
-                pricePerDose: p.price_per_dose ? Number(p.price_per_dose) : undefined,
-                openBottleVolumeMl: p.open_bottle_volume_ml,
-                isWeighed: Boolean(p.is_weighed),
-                pricePerKg: p.price_per_kg ? Number(p.price_per_kg) : undefined,
-                minStockAlert: p.min_stock_alert ?? 5,
-                ncm: p.ncm,
-                cest: p.cest,
-                cfop: p.cfop,
-                cstIcms: p.cst_icms,
-              }));
+        const sb = getSupabaseClient();
+        if (sb) {
+          try {
+            const { data: metaRow } = await sb
+              .from('pedidos')
+              .select('items')
+              .eq('id', 'SYS_CONFIG_PRODUTOS_META')
+              .maybeSingle();
+            if (metaRow && metaRow.items && typeof metaRow.items === 'object' && !Array.isArray(metaRow.items)) {
+              productMetaMap = metaRow.items as Record<string, Partial<Product>>;
             }
+          } catch {}
+        }
+
+        if (fetchedProducts.length === 0 && sb) {
+          const { data, error } = await sb.from('produtos').select('*').order('name');
+          if (!error && Array.isArray(data) && data.length > 0) {
+            fetchedProducts = data.map((p: any) => ({
+              id: p.id,
+              name: p.name,
+              barcode: p.barcode,
+              category: p.category,
+              subcategory: p.subcategory,
+              price: Number(p.price),
+              costPrice: Number(p.cost_price || 0),
+              stockUnits: Number(p.stock_units || 0),
+              image: p.image,
+              isFractionable: Boolean(p.is_fractionable),
+              bottleVolumeMl: p.bottle_volume_ml,
+              doseVolumeMl: p.dose_volume_ml,
+              pricePerDose: p.price_per_dose ? Number(p.price_per_dose) : undefined,
+              openBottleVolumeMl: p.open_bottle_volume_ml,
+              isWeighed: Boolean(p.is_weighed),
+              pricePerKg: p.price_per_kg ? Number(p.price_per_kg) : undefined,
+              minStockAlert: p.min_stock_alert ?? 5,
+              ncm: p.ncm,
+              cest: p.cest,
+              cfop: p.cfop,
+              cstIcms: p.cst_icms,
+            }));
           }
         }
 
@@ -885,11 +996,98 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setProducts((prev) => {
             const map = new Map<string, Product>();
             prev.forEach((p) => map.set(p.id, p));
-            fetchedProducts.forEach((p) => map.set(p.id, { ...(map.get(p.id) || {}), ...p }));
+            fetchedProducts.forEach((p) => {
+              const cloudMeta = productMetaMap[p.id] || {};
+              map.set(p.id, { ...(map.get(p.id) || {}), ...p, ...cloudMeta });
+            });
             const merged = Array.from(map.values());
             saveToStorage(STORAGE_KEYS.PRODUCTS, merged);
             return merged;
           });
+        }
+      } catch (e) {}
+
+      // 6.5 Carrega clientes e fornecedores do Supabase
+      try {
+        let fetchedCustomers: Customer[] = [];
+        try {
+          const res = await fetch('/api/customers');
+          const ct = res.headers.get('content-type');
+          if (res.ok && ct && ct.includes('application/json')) {
+            const data = await res.json();
+            if (data && Array.isArray(data.customers) && data.customers.length > 0) {
+              fetchedCustomers = data.customers;
+            }
+          }
+        } catch {}
+
+        const sb = getSupabaseClient();
+        if (fetchedCustomers.length === 0 && sb) {
+          const { data, error } = await sb.from('clientes').select('*').order('name');
+          if (!error && Array.isArray(data) && data.length > 0) {
+            fetchedCustomers = data.map((c: any) => ({
+              id: c.id,
+              name: c.name,
+              cpf: c.cpf_cnpj || '',
+              phone: c.phone || '',
+              email: c.email || '',
+              logradouro: c.address || '',
+              totalSpent: Number(c.total_spent || 0),
+              ordersCount: Number(c.orders_count || 0),
+              saldoCreditoAtual: Number(c.credit_balance || 0),
+              limiteCredito: Number(c.credit_balance || 500),
+              loyaltyPoints: Number(c.loyalty_points || 0),
+              status: 'ATIVO' as const,
+              nivelFidelidade: 'BRONZE' as const,
+              saldoCashback: 0,
+              dataCadastro: c.created_at ? String(c.created_at).split('T')[0] : new Date().toISOString().split('T')[0],
+              lastPurchaseDate: '-',
+              tags: [],
+            }));
+          }
+        }
+
+        if (fetchedCustomers.length > 0) {
+          setCustomers((prev) => {
+            const map = new Map<string, Customer>();
+            prev.forEach((c) => map.set(c.id, c));
+            fetchedCustomers.forEach((c) => map.set(c.id, { ...(map.get(c.id) || {}), ...c }));
+            const merged = Array.from(map.values());
+            saveToStorage(STORAGE_KEYS.CUSTOMERS, merged);
+            return merged;
+          });
+        }
+
+        if (sb) {
+          const { data: fornData, error: fornErr } = await sb.from('fornecedores').select('*').order('nome_fantasia');
+          if (!fornErr && Array.isArray(fornData) && fornData.length > 0) {
+            setFornecedores((prev) => {
+              const map = new Map<string, Fornecedor>();
+              prev.forEach((f) => map.set(f.id, f));
+              fornData.forEach((f: any) => {
+                const existing = map.get(f.id);
+                map.set(f.id, {
+                  ...(existing || {
+                    status: 'ATIVO',
+                    prazoEntregaDias: 3,
+                    condicaoPagamentoPadrao: '30 dias',
+                    totalPedidosRealizados: 0,
+                    valorTotalComprado: 0,
+                    categoriasFornecidas: f.categoria ? [f.categoria] : [],
+                  }),
+                  id: f.id,
+                  nomeFantasia: f.nome_fantasia,
+                  razaoSocial: f.razao_social || f.nome_fantasia,
+                  cnpj: f.cnpj || '',
+                  telefone: f.telefone || '',
+                  email: f.email || '',
+                } as Fornecedor);
+              });
+              const merged = Array.from(map.values());
+              saveToStorage(STORAGE_KEYS.FORNECEDORES, merged);
+              return merged;
+            });
+          }
         }
       } catch (e) {}
 
@@ -1275,26 +1473,29 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  // Cálculo puro do débito de dose em garrafa aberta/lacrada (reutilizado por debitDoseStock e completeSale)
-  const computeDoseDeduction = (
+  // Cálculo puro do débito por volume (ML) — usado para doses avulsas e insumos de combos
+  const computeMlDeduction = (
     prod: Product,
-    dosesCount: number,
+    totalMlNeeded: number,
     orderId?: string,
-    operatorName?: string
+    operatorName?: string,
+    notesOverride?: string
   ): { updatedProduct: Product; audit: DoseAuditLog } => {
-    const doseMl = prod.doseVolumeMl || 50;
-    const totalMlNeeded = dosesCount * doseMl;
-    let currentOpenMl = prod.openBottleVolumeMl ?? (prod.bottleVolumeMl || 1000);
-    let sealedUnits = prod.stockUnits;
     const bottleCapacity = prod.bottleVolumeMl || 1000;
+    let currentOpenMl = prod.openBottleVolumeMl ?? bottleCapacity;
+    let sealedUnits = Number(prod.stockUnits) || 0;
 
     if (currentOpenMl >= totalMlNeeded) {
       currentOpenMl -= totalMlNeeded;
     } else {
       const deficit = totalMlNeeded - currentOpenMl;
-      if (sealedUnits > 0) {
-        sealedUnits -= 1;
-        currentOpenMl = Math.max(0, bottleCapacity - deficit);
+      const bottlesToOpen = Math.ceil(deficit / bottleCapacity);
+      if (sealedUnits >= bottlesToOpen) {
+        sealedUnits -= bottlesToOpen;
+        currentOpenMl = bottlesToOpen * bottleCapacity - deficit;
+      } else if (sealedUnits > 0) {
+        sealedUnits = 0;
+        currentOpenMl = 0;
       } else {
         currentOpenMl = 0;
       }
@@ -1314,7 +1515,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       operatorName: operatorName || currentUser.name,
       orderId,
       type: 'SALE',
-      notes: `${dosesCount} dose(s) de ${doseMl}ml debitada(s) com sucesso.`,
+      notes: notesOverride || `${totalMlNeeded}ml debitados com sucesso.`,
     };
 
     return {
@@ -1325,6 +1526,24 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       },
       audit,
     };
+  };
+
+  // Cálculo puro do débito de dose em garrafa aberta/lacrada (reutilizado por debitDoseStock e completeSale)
+  const computeDoseDeduction = (
+    prod: Product,
+    dosesCount: number,
+    orderId?: string,
+    operatorName?: string
+  ): { updatedProduct: Product; audit: DoseAuditLog } => {
+    const doseMl = prod.doseVolumeMl || 50;
+    const totalMlNeeded = dosesCount * doseMl;
+    return computeMlDeduction(
+      prod,
+      totalMlNeeded,
+      orderId,
+      operatorName,
+      `${dosesCount} dose(s) de ${doseMl}ml debitada(s) com sucesso.`
+    );
   };
 
   // Fracionamento de Doses
@@ -1407,6 +1626,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setProducts((prev) => {
       const updated = [product, ...prev];
       saveToStorage(STORAGE_KEYS.PRODUCTS, updated);
+      syncSystemConfigToSupabase('SYS_CONFIG_PRODUTOS_META', buildProductsMetaMap(updated));
       return updated;
     });
     if (product.stockUnits > 0) {
@@ -1470,6 +1690,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setProducts((prev) => {
       const updated = prev.map((p) => (p.id === product.id ? product : p));
       saveToStorage(STORAGE_KEYS.PRODUCTS, updated);
+      syncSystemConfigToSupabase('SYS_CONFIG_PRODUTOS_META', buildProductsMetaMap(updated));
       return updated;
     });
     setNotifications((prev) => [`Produto "${product.name}" atualizado com sucesso.`, ...prev]);
@@ -1535,14 +1756,20 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  // Categorias
+  // Categorias (persistência local + Supabase)
   const addCategory = (category: CategoryItem) => {
-    setCategories((prev) => [...prev, category]);
+    const next = [...categories, category];
+    setCategories(next);
+    saveToStorage(STORAGE_KEYS.CATEGORIES, next);
+    syncSystemConfigToSupabase('SYS_CONFIG_CATEGORIES', next);
     setNotifications((prev) => [`Categoria "${category.name}" cadastrada com sucesso.`, ...prev]);
   };
 
   const updateCategory = (category: CategoryItem) => {
-    setCategories((prev) => prev.map((c) => (c.id === category.id ? category : c)));
+    const next = categories.map((c) => (c.id === category.id ? category : c));
+    setCategories(next);
+    saveToStorage(STORAGE_KEYS.CATEGORIES, next);
+    syncSystemConfigToSupabase('SYS_CONFIG_CATEGORIES', next);
     setNotifications((prev) => [`Categoria "${category.name}" atualizada com sucesso.`, ...prev]);
   };
 
@@ -1550,7 +1777,10 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const cat = categories.find((c) => c.id === categoryId);
     if (!cat) return { success: false, message: 'Categoria não encontrada.' };
     const hasProducts = products.some(
-      (p) => p.category === cat.slug || p.category === cat.id || p.category.toLowerCase() === cat.name.toLowerCase()
+      (p) =>
+        p.category === cat.slug ||
+        p.category === cat.id ||
+        (p.category || '').toLowerCase() === cat.name.toLowerCase()
     );
     if (hasProducts) {
       return {
@@ -1558,7 +1788,10 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         message: `Não é possível excluir a categoria "${cat.name}" pois existem produtos associados a ela no estoque.`,
       };
     }
-    setCategories((prev) => prev.filter((c) => c.id !== categoryId));
+    const next = categories.filter((c) => c.id !== categoryId);
+    setCategories(next);
+    saveToStorage(STORAGE_KEYS.CATEGORIES, next);
+    syncSystemConfigToSupabase('SYS_CONFIG_CATEGORIES', next);
     setNotifications((prev) => [`Categoria "${cat.name}" excluída com sucesso.`, ...prev]);
     return { success: true };
   };
@@ -1713,14 +1946,67 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const salvarFichaTecnica = (ficha: FichaTecnicaCombo) => {
-    setFichasTecnicas(prev => {
-      const exists = prev.some(f => f.produtoCompostoId === ficha.produtoCompostoId);
-      if (exists) {
-        return prev.map(f => f.produtoCompostoId === ficha.produtoCompostoId ? ficha : f);
-      }
-      return [ficha, ...prev];
-    });
-    setNotifications(prev => [`Ficha Técnica do produto "${ficha.produtoCompostoNome}" salva com sucesso!`, ...prev]);
+    const exists = fichasTecnicas.some(f => f.produtoCompostoId === ficha.produtoCompostoId);
+    const nextFichas = exists
+      ? fichasTecnicas.map(f => f.produtoCompostoId === ficha.produtoCompostoId ? ficha : f)
+      : [ficha, ...fichasTecnicas];
+
+    setFichasTecnicas(nextFichas);
+    saveToStorage(STORAGE_KEYS.FICHAS_TECNICAS, nextFichas);
+    syncSystemConfigToSupabase('SYS_CONFIG_FICHAS_TECNICAS', nextFichas);
+
+    // Sincroniza produto vendável correspondente no catálogo do PDV ("combos")
+    const availableUnits = computeComboAvailableStock(ficha, products);
+    const existingComboProduct = products.find(
+      p => p.id === ficha.produtoCompostoId || p.name.toLowerCase() === ficha.produtoCompostoNome.toLowerCase()
+    );
+    const firstInsumoImg = products.find(p => p.id === ficha.itens[0]?.insumoProdutoId)?.image;
+    const comboProduct: Product = {
+      ...(existingComboProduct || {
+        id: ficha.produtoCompostoId,
+        barcode: `COMBO-${ficha.produtoCompostoId.replace(/\D/g, '').slice(-8) || Date.now().toString().slice(-8)}`,
+        image: firstInsumoImg || 'https://images.unsplash.com/photo-1514362545857-3bc16c4c7d1b?w=500&auto=format&fit=crop&q=80',
+        isFractionable: false,
+        minStockAlert: 2,
+        ncm: '2208.90.00',
+        cfop: '5.405',
+        cstIcms: '500',
+        tipoProduto: 'COMBO',
+        tipoEmbalagem: 'COMBO',
+      }),
+      id: existingComboProduct?.id || ficha.produtoCompostoId,
+      name: ficha.produtoCompostoNome,
+      category: 'combos',
+      subcategory: 'Combo / Copão',
+      price: Number(ficha.precoVenda) || 0,
+      costPrice: Number(ficha.custoTotalInsumos) || 0,
+      stockUnits: availableUnits,
+    };
+
+    if (existingComboProduct) {
+      updateProduct(comboProduct);
+    } else {
+      addProduct(comboProduct);
+    }
+
+    setNotifications(prev => [`Combo "${ficha.produtoCompostoNome}" salvo e disponibilizado no PDV!`, ...prev]);
+  };
+
+  const excluirFichaTecnica = (produtoCompostoId: string) => {
+    const target = fichasTecnicas.find(f => f.produtoCompostoId === produtoCompostoId);
+    const nextFichas = fichasTecnicas.filter(f => f.produtoCompostoId !== produtoCompostoId);
+    setFichasTecnicas(nextFichas);
+    saveToStorage(STORAGE_KEYS.FICHAS_TECNICAS, nextFichas);
+    syncSystemConfigToSupabase('SYS_CONFIG_FICHAS_TECNICAS', nextFichas);
+
+    const linkedProduct = products.find(p => p.id === produtoCompostoId);
+    if (linkedProduct) {
+      deleteProduct(linkedProduct.id);
+    }
+
+    if (target) {
+      setNotifications(prev => [`Combo "${target.produtoCompostoNome}" removido do catálogo.`, ...prev]);
+    }
   };
 
   const venderChoppTorneira = (torneiraId: string, volumeLitros: number): { success: boolean; message: string } => {
@@ -2039,11 +2325,12 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (!targetProd) return;
 
           if (insumo.unidadeDesconto === 'ML') {
-            const { updatedProduct, audit } = computeDoseDeduction(
+            const { updatedProduct, audit } = computeMlDeduction(
               targetProd,
-              qtdNecessaria / 50,
+              qtdNecessaria,
               newOrder.id,
-              currentUser.name
+              currentUser.name,
+              `Combo "${ficha.produtoCompostoNome}": ${qtdNecessaria}ml debitados.`
             );
             workingProducts.set(targetProd.id, updatedProduct);
             saleDoseAudits.push(audit);
@@ -2094,6 +2381,19 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         } : v));
       }
     });
+
+    // Recalcula estoque disponível dos produtos compostos (combos) cujos insumos foram alterados
+    if (changedProductIds.size > 0) {
+      const snapshotList = Array.from(workingProducts.values());
+      fichasTecnicas.forEach((ficha) => {
+        const comboProd = workingProducts.get(ficha.produtoCompostoId);
+        if (comboProd) {
+          const updatedStock = computeComboAvailableStock(ficha, snapshotList);
+          workingProducts.set(comboProd.id, { ...comboProd, stockUnits: updatedStock });
+          changedProductIds.add(comboProd.id);
+        }
+      });
+    }
 
     const changedProductsList: Product[] = Array.from(changedProductIds)
       .map((id) => workingProducts.get(id))
@@ -2466,12 +2766,86 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       nivelFidelidade: customerData.nivelFidelidade || 'BRONZE',
       tags: customerData.tags || ['Novo Cliente'],
     };
-    setCustomers(prev => [newCustomer, ...prev]);
+    setCustomers(prev => {
+      const next = [newCustomer, ...prev];
+      saveToStorage(STORAGE_KEYS.CUSTOMERS, next);
+      return next;
+    });
+    void (async () => {
+      let synced = false;
+      try {
+        const res = await fetch('/api/customers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newCustomer),
+        });
+        const ct = res.headers.get('content-type');
+        if (res.ok && ct && ct.includes('application/json')) synced = true;
+      } catch {}
+      if (!synced) {
+        const sb = getSupabaseClient();
+        if (sb) {
+          const formattedAddress = [newCustomer.logradouro, newCustomer.numero, newCustomer.bairro, newCustomer.cidade]
+            .filter(Boolean)
+            .join(', ');
+          await sb.from('clientes').upsert({
+            id: newCustomer.id,
+            name: newCustomer.name,
+            cpf_cnpj: newCustomer.cpf || newCustomer.cnpj || null,
+            phone: newCustomer.phone || null,
+            email: newCustomer.email || null,
+            address: formattedAddress || null,
+            total_spent: newCustomer.totalSpent || 0,
+            orders_count: newCustomer.ordersCount || 0,
+            credit_balance: newCustomer.saldoCreditoAtual || 0,
+            loyalty_points: newCustomer.loyaltyPoints || 0,
+            updated_at: new Date().toISOString(),
+          });
+        }
+      }
+    })();
     return newCustomer;
   };
 
   const updateCustomer = (updatedCustomer: Customer) => {
-    setCustomers(prev => prev.map(c => c.id === updatedCustomer.id ? updatedCustomer : c));
+    setCustomers(prev => {
+      const next = prev.map(c => c.id === updatedCustomer.id ? updatedCustomer : c);
+      saveToStorage(STORAGE_KEYS.CUSTOMERS, next);
+      return next;
+    });
+    void (async () => {
+      let synced = false;
+      try {
+        const res = await fetch('/api/customers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatedCustomer),
+        });
+        const ct = res.headers.get('content-type');
+        if (res.ok && ct && ct.includes('application/json')) synced = true;
+      } catch {}
+      if (!synced) {
+        const sb = getSupabaseClient();
+        if (sb) {
+          const formattedAddress = [updatedCustomer.logradouro, updatedCustomer.numero, updatedCustomer.bairro, updatedCustomer.cidade]
+            .filter(Boolean)
+            .join(', ');
+          await sb.from('clientes').upsert({
+            id: updatedCustomer.id,
+            name: updatedCustomer.name,
+            cpf_cnpj: updatedCustomer.cpf || updatedCustomer.cnpj || null,
+            phone: updatedCustomer.phone || null,
+            email: updatedCustomer.email || null,
+            address: formattedAddress || null,
+            total_spent: updatedCustomer.totalSpent || 0,
+            orders_count: updatedCustomer.ordersCount || 0,
+            credit_balance: updatedCustomer.saldoCreditoAtual || 0,
+            loyalty_points: updatedCustomer.loyaltyPoints || 0,
+            updated_at: new Date().toISOString(),
+          });
+        }
+      }
+    })();
   };
 
   const deleteCustomer = (customerId: string): { success: boolean; message?: string } => {
@@ -2483,7 +2857,15 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         message: `Não é possível excluir o cliente ${cust.name} pois possui histórico de ${cust.ordersCount} compras registradas. Recomendamos alterar o status para BLOQUEADO.` 
       };
     }
-    setCustomers(prev => prev.filter(c => c.id !== customerId));
+    setCustomers(prev => {
+      const next = prev.filter(c => c.id !== customerId);
+      saveToStorage(STORAGE_KEYS.CUSTOMERS, next);
+      return next;
+    });
+    const sb = getSupabaseClient();
+    if (sb) {
+      sb.from('clientes').delete().eq('id', customerId).then(() => {}, () => {});
+    }
     return { success: true, message: 'Cliente excluído com sucesso!' };
   };
 
@@ -4221,6 +4603,20 @@ Acerto Liquidado por: ${currentUser.name}
       ultimoPedidoData: undefined,
     };
     setFornecedores((prev) => [novo, ...prev]);
+    const sb = getSupabaseClient();
+    if (sb) {
+      sb.from('fornecedores')
+        .upsert({
+          id: novo.id,
+          nome_fantasia: novo.nomeFantasia,
+          razao_social: novo.razaoSocial || null,
+          cnpj: novo.cnpj || null,
+          telefone: novo.telefone || null,
+          email: novo.email || null,
+          categoria: novo.categoriasFornecidas?.[0] || null,
+        })
+        .then(() => {}, () => {});
+    }
     setNotifications((prev) => [
       `Fornecedor cadastrado: ${novo.nomeFantasia} (${novo.cnpj}).`,
       ...prev,
@@ -4230,6 +4626,20 @@ Acerto Liquidado por: ${currentUser.name}
 
   const atualizarFornecedor = (fornecedor: Fornecedor) => {
     setFornecedores((prev) => prev.map((f) => (f.id === fornecedor.id ? fornecedor : f)));
+    const sb = getSupabaseClient();
+    if (sb) {
+      sb.from('fornecedores')
+        .upsert({
+          id: fornecedor.id,
+          nome_fantasia: fornecedor.nomeFantasia,
+          razao_social: fornecedor.razaoSocial || null,
+          cnpj: fornecedor.cnpj || null,
+          telefone: fornecedor.telefone || null,
+          email: fornecedor.email || null,
+          categoria: fornecedor.categoriasFornecidas?.[0] || null,
+        })
+        .then(() => {}, () => {});
+    }
     setNotifications((prev) => [`Cadastro do fornecedor ${fornecedor.nomeFantasia} atualizado.`, ...prev]);
   };
 
@@ -4249,6 +4659,10 @@ Acerto Liquidado por: ${currentUser.name}
     }
 
     setFornecedores((prev) => prev.filter((f) => f.id !== id));
+    const sb = getSupabaseClient();
+    if (sb) {
+      sb.from('fornecedores').delete().eq('id', id).then(() => {}, () => {});
+    }
     const msg = `Fornecedor ${fornecedor.nomeFantasia} removido com sucesso.`;
     setNotifications((prev) => [msg, ...prev]);
     return { success: true, message: msg };
@@ -4683,6 +5097,7 @@ Acerto Liquidado por: ${currentUser.name}
         abrirNovaGarrafa,
         finalizarGarrafaAberta,
         salvarFichaTecnica,
+        excluirFichaTecnica,
         venderChoppTorneira,
         ajustarFatorPerdaEspuma,
         registrarPerdaEstoque,

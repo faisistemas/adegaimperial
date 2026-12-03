@@ -20,6 +20,7 @@ import { playScannerBeep, playSuccessBeep, playErrorBuzz } from '../../utils/per
 export const PdvView: React.FC = () => {
   const { 
     products, 
+    categories: contextCategories,
     completeSale, 
     activeStore, 
     orders, 
@@ -31,6 +32,7 @@ export const PdvView: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [saleMode, setSaleMode] = useState<'VAREJO' | 'ATACADO'>('VAREJO');
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [mobileTab, setMobileTab] = useState<'CATALOG' | 'CART'>('CATALOG');
@@ -107,15 +109,21 @@ export const PdvView: React.FC = () => {
 
         if (potentialBarcode.length >= 6) {
           const matchedProduct = products.find(
-            (p) => p.barcode === potentialBarcode || p.name.toLowerCase().includes(potentialBarcode.toLowerCase())
+            (p) =>
+              p.barcode === potentialBarcode ||
+              p.packagingBarcode === potentialBarcode ||
+              p.name.toLowerCase().includes(potentialBarcode.toLowerCase())
           );
 
           if (matchedProduct) {
             playScannerBeep();
+            const isPackBarcode = Boolean(
+              matchedProduct.packagingBarcode && matchedProduct.packagingBarcode === potentialBarcode
+            );
             if (matchedProduct.isWeighed && peripheralSettings?.scale?.autoPriceWeighedProducts) {
               handleOpenScale(matchedProduct);
             } else {
-              handleAddToCart(matchedProduct);
+              handleAddToCart(matchedProduct, false, undefined, isPackBarcode || saleMode === 'ATACADO');
             }
           }
         }
@@ -139,15 +147,47 @@ export const PdvView: React.FC = () => {
 
   // Filter products
   const filteredProducts = products.filter((prod) => {
-    const matchesCategory = selectedCategory === 'all' || prod.category === selectedCategory;
+    const prodCategory = (prod.category || '').toLowerCase();
+    const matchesCategory =
+      selectedCategory === 'all' ||
+      prodCategory === selectedCategory.toLowerCase();
     const matchesSearch = 
       prod.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      prod.barcode.includes(searchQuery);
+      (prod.barcode || '').includes(searchQuery) ||
+      (prod.packagingBarcode && prod.packagingBarcode.includes(searchQuery));
     return matchesCategory && matchesSearch;
   });
 
+  // Toggle between Retail (Varejo) and Wholesale (Atacado) updating eligible items already in cart
+  const handleChangeSaleMode = (nextMode: 'VAREJO' | 'ATACADO') => {
+    setSaleMode(nextMode);
+    setCartItems((prev) =>
+      prev.map((item) => {
+        if (item.isDose || item.weightKg) return item;
+        const hasWholesale = Boolean(item.product.wholesalePrice && item.product.wholesalePrice > 0);
+        if (!hasWholesale) return item;
+
+        const useWholesale = nextMode === 'ATACADO';
+        const nextUnitPrice = useWholesale
+          ? Number(item.product.wholesalePrice)
+          : Number(item.product.price) || 0;
+        return {
+          ...item,
+          isWholesale: useWholesale,
+          unitPrice: nextUnitPrice,
+          totalPrice: item.quantity * nextUnitPrice,
+        };
+      })
+    );
+  };
+
   // Cart operations
-  const handleAddToCart = (product: Product, isDose: boolean = false, weightKg?: number) => {
+  const handleAddToCart = (
+    product: Product,
+    isDose: boolean = false,
+    weightKg?: number,
+    forceWholesale?: boolean
+  ) => {
     // If product is weighed and no weight specified yet, open the Toledo Scale modal automatically
     if (product.isWeighed && !weightKg && peripheralSettings?.scale?.autoPriceWeighedProducts) {
       handleOpenScale(product);
@@ -155,9 +195,22 @@ export const PdvView: React.FC = () => {
     }
 
     playSuccessBeep();
-    const unitPrice = isDose ? (product.pricePerDose || 20.00) : (weightKg ? (product.pricePerKg || product.price) * weightKg : product.price);
+    const hasWholesale = Boolean(product.wholesalePrice && product.wholesalePrice > 0);
+    const useWholesale = !isDose && !weightKg && hasWholesale && (forceWholesale ?? saleMode === 'ATACADO');
+    const unitPrice = isDose
+      ? (product.pricePerDose || 20.00)
+      : weightKg
+      ? (product.pricePerKg || product.price) * weightKg
+      : useWholesale
+      ? Number(product.wholesalePrice)
+      : product.price;
+
     const existingIndex = cartItems.findIndex(
-      (item) => item.product.id === product.id && item.isDose === isDose && item.weightKg === weightKg
+      (item) =>
+        item.product.id === product.id &&
+        item.isDose === isDose &&
+        Boolean(item.isWholesale) === useWholesale &&
+        item.weightKg === weightKg
     );
 
     if (existingIndex > -1 && !weightKg) {
@@ -179,6 +232,7 @@ export const PdvView: React.FC = () => {
         product,
         quantity: 1,
         isDose,
+        isWholesale: useWholesale,
         weightKg,
         unitPrice,
         discount: 0,
@@ -266,21 +320,67 @@ export const PdvView: React.FC = () => {
     setDiscountPercent(0);
   };
 
+  const getCategoryIcon = (slug: string) => {
+    switch (slug.toLowerCase()) {
+      case 'destilados':
+        return Droplets;
+      case 'cervejas':
+        return Beer;
+      case 'vinhos':
+        return Wine;
+      case 'combos':
+        return Sparkles;
+      case 'gelo_petiscos':
+        return Scale;
+      default:
+        return Tag;
+    }
+  };
+
   const categories = [
-    { id: 'all', label: 'Todas Bebidas' },
-    { id: 'destilados', label: 'Destilados & Doses', icon: Droplets },
-    { id: 'cervejas', label: 'Cervejas', icon: Beer },
-    { id: 'vinhos', label: 'Vinhos & Espumantes', icon: Wine },
-    { id: 'combos', label: 'Combos & Kits', icon: Sparkles },
-    { id: 'gelo_petiscos', label: 'Gelo & Petiscos (Balança)', icon: Scale },
+    { id: 'all', label: 'Todas Bebidas', icon: undefined },
+    ...(contextCategories || []).map((cat) => ({
+      id: cat.slug,
+      label: cat.name,
+      icon: getCategoryIcon(cat.slug),
+    })),
   ];
 
   return (
     <div className="flex-1 flex flex-col lg:flex-row h-full min-h-0 overflow-hidden bg-zinc-950">
       {/* Products Selection Section (Left / Center) */}
       <div className={`${mobileTab === 'CATALOG' ? 'flex' : 'hidden lg:flex'} flex-1 flex-col min-w-0 min-h-0 h-full overflow-hidden border-r border-zinc-800/80`}>
-        {/* Cash Status & Peripheral Quick Actions Bar */}
-        <div className="px-3 sm:px-4 py-2 border-b border-zinc-800/80 bg-zinc-950 flex items-center justify-end gap-2 text-xs shrink-0">
+        {/* Cash Status & Peripheral Quick Actions Bar + Modo Varejo / Atacado */}
+        <div className="px-3 sm:px-4 py-2 border-b border-zinc-800/80 bg-zinc-950 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+          {/* Seletor Varejo / Atacado */}
+          <div className="flex items-center gap-1 bg-zinc-900 p-0.5 rounded-lg border border-zinc-800">
+            <button
+              type="button"
+              id="btn-modo-varejo"
+              onClick={() => handleChangeSaleMode('VAREJO')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                saleMode === 'VAREJO'
+                  ? 'bg-amber-500 text-zinc-950 shadow'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Varejo
+            </button>
+            <button
+              type="button"
+              id="btn-modo-atacado"
+              onClick={() => handleChangeSaleMode('ATACADO')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                saleMode === 'ATACADO'
+                  ? 'bg-cyan-500 text-zinc-950 shadow'
+                  : 'text-zinc-400 hover:text-cyan-300'
+              }`}
+              title="Aplicar preço de Atacado / Caixa aos produtos elegíveis"
+            >
+              <span>Atacado</span>
+            </button>
+          </div>
+
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 scrollbar-none">
             <button
               onClick={() => setSangriaModalOpen(true)}
@@ -498,30 +598,77 @@ export const PdvView: React.FC = () => {
                 </div>
 
                 <div className="pt-3 border-t border-zinc-800/80 mt-2 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-[10px] text-zinc-400 block">
-                        {product.isWeighed ? 'Preço por Kg:' : 'Garrafa Inteira:'}
-                      </span>
-                      <span className="text-sm font-bold font-mono text-zinc-100">
-                        R$ {((product.pricePerKg || product.price) ?? 0).toFixed(2)}
-                      </span>
-                    </div>
+                  {(() => {
+                    const hasWholesale = Boolean(product.wholesalePrice && product.wholesalePrice > 0);
+                    const showingWholesaleMain = !product.isWeighed && saleMode === 'ATACADO' && hasWholesale;
+                    const displayPrice = product.isWeighed
+                      ? Number(product.pricePerKg || product.price || 0)
+                      : showingWholesaleMain
+                      ? Number(product.wholesalePrice || 0)
+                      : Number(product.price || 0);
 
-                    <button
-                      onClick={() => {
-                        if (product.isWeighed) {
-                          handleOpenScale(product);
-                        } else {
-                          handleAddToCart(product, false);
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs flex items-center gap-1 transition-colors shadow-md shadow-amber-500/10"
-                    >
-                      {product.isWeighed ? <Scale className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                      <span>{product.isWeighed ? 'Pesar' : 'Adicionar'}</span>
-                    </button>
-                  </div>
+                    return (
+                      <>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div>
+                            <span className={`text-[10px] block ${showingWholesaleMain ? 'text-cyan-400 font-semibold' : 'text-zinc-400'}`}>
+                              {product.isWeighed
+                                ? 'Preço por Kg:'
+                                : showingWholesaleMain
+                                ? `Atacado${product.fatorConversaoEmbalagem && product.fatorConversaoEmbalagem > 1 ? ` (${product.fatorConversaoEmbalagem} un)` : ''}:`
+                                : product.category === 'combos' || product.tipoProduto === 'COMBO'
+                                ? 'Combo:'
+                                : 'Varejo:'}
+                            </span>
+                            <span className={`text-sm font-bold font-mono ${showingWholesaleMain ? 'text-cyan-300' : 'text-zinc-100'}`}>
+                              R$ {displayPrice.toFixed(2)}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (product.isWeighed) {
+                                handleOpenScale(product);
+                              } else {
+                                handleAddToCart(product, false, undefined, showingWholesaleMain);
+                              }
+                            }}
+                            className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1 transition-colors shadow-md cursor-pointer ${
+                              showingWholesaleMain
+                                ? 'bg-cyan-500 hover:bg-cyan-400 text-zinc-950 shadow-cyan-500/10'
+                                : 'bg-amber-500 hover:bg-amber-400 text-zinc-950 shadow-amber-500/10'
+                            }`}
+                          >
+                            {product.isWeighed ? <Scale className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                            <span>{product.isWeighed ? 'Pesar' : 'Adicionar'}</span>
+                          </button>
+                        </div>
+
+                        {/* Atacado Quick Action when product has wholesalePrice */}
+                        {hasWholesale && !product.isWeighed && (
+                          <div className="flex items-center justify-between pt-1 border-t border-zinc-800/40">
+                            <div>
+                              <span className="text-[10px] text-cyan-400/90 block">
+                                {saleMode === 'ATACADO' ? 'Varejo:' : 'Atacado:'}
+                              </span>
+                              <span className="text-xs font-bold font-mono text-cyan-300">
+                                R$ {(saleMode === 'ATACADO' ? Number(product.price || 0) : Number(product.wholesalePrice || 0)).toFixed(2)}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleAddToCart(product, false, undefined, saleMode !== 'ATACADO')}
+                              className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-cyan-300 border border-cyan-500/30 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>{saleMode === 'ATACADO' ? 'Varejo' : 'Atacado'}</span>
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {/* Dose Button if fractionable */}
                   {product.isFractionable && product.pricePerDose && (
@@ -535,8 +682,9 @@ export const PdvView: React.FC = () => {
                         </span>
                       </div>
                       <button
+                        type="button"
                         onClick={() => handleAddToCart(product, true)}
-                        className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-400 border border-amber-500/30 text-xs font-semibold flex items-center gap-1 transition-colors"
+                        className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-400 border border-amber-500/30 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
                       >
                         <Droplets className="w-3 h-3" />
                         <span>+ Dose</span>
@@ -640,6 +788,10 @@ export const PdvView: React.FC = () => {
                     ) : item.weightKg ? (
                       <span className="text-cyan-400 font-medium font-mono">
                         {(item.weightKg ?? 0).toFixed(3)}kg (Balança)
+                      </span>
+                    ) : item.isWholesale ? (
+                      <span className="text-cyan-400 font-semibold">
+                        Atacado
                       </span>
                     ) : (
                       <span className="text-zinc-400">Garrafa / Unidade</span>

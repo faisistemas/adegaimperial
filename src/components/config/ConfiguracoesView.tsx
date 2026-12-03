@@ -194,72 +194,98 @@ export const ConfiguracoesView: React.FC = () => {
 
   // Estado de controle de permissões por cargo
   const [selectedRole, setSelectedRole] = useState<UserRole>('WAITER');
+  const [hasUnsavedPermChanges, setHasUnsavedPermChanges] = useState(false);
+  const [permFeedback, setPermFeedback] = useState<string | null>(null);
   const [tempPermissions, setTempPermissions] = useState<Record<string, UserRole[]>>(() => {
     return modulePermissions || DEFAULT_MODULE_PERMISSIONS;
   });
 
   useEffect(() => {
-    if (modulePermissions) {
+    if (modulePermissions && !hasUnsavedPermChanges) {
       setTempPermissions(modulePermissions);
     }
-  }, [modulePermissions]);
+  }, [modulePermissions, hasUnsavedPermChanges]);
 
   const togglePermission = (moduleId: string) => {
+    if (selectedRole === 'SUPER_ADMIN' && moduleId === 'configuracoes') {
+      setPermFeedback('O cargo Administrador mantém acesso obrigatório a Configurações para evitar bloqueio do sistema.');
+      setTimeout(() => setPermFeedback(null), 3500);
+      return;
+    }
+
     setTempPermissions((prev) => {
-      const currentList = prev[moduleId] || SYSTEM_MODULES.find(m => m.id === moduleId)?.defaultRoles || [];
+      const currentList = prev[moduleId] ?? SYSTEM_MODULES.find(m => m.id === moduleId)?.defaultRoles ?? [];
       const isCurrentlyAllowed = currentList.includes(selectedRole);
-      let nextList: UserRole[];
-      if (isCurrentlyAllowed) {
-        nextList = currentList.filter(r => r !== selectedRole);
-      } else {
-        nextList = [...currentList, selectedRole];
-      }
+      const nextList = isCurrentlyAllowed
+        ? currentList.filter(r => r !== selectedRole)
+        : [...currentList, selectedRole];
       return {
         ...prev,
         [moduleId]: nextList,
       };
     });
+    setHasUnsavedPermChanges(true);
   };
 
   const handleLiberarTodosCargo = () => {
     setTempPermissions((prev) => {
       const next = { ...prev };
       SYSTEM_MODULES.forEach((m) => {
-        const cur = next[m.id] || m.defaultRoles;
+        const cur = next[m.id] ?? m.defaultRoles;
         if (!cur.includes(selectedRole)) {
           next[m.id] = [...cur, selectedRole];
         }
       });
       return next;
     });
+    setHasUnsavedPermChanges(true);
   };
 
   const handleBloquearTodosCargo = () => {
     setTempPermissions((prev) => {
       const next = { ...prev };
       SYSTEM_MODULES.forEach((m) => {
-        const cur = next[m.id] || m.defaultRoles;
+        if (selectedRole === 'SUPER_ADMIN' && m.id === 'configuracoes') {
+          const cur = next[m.id] ?? m.defaultRoles;
+          next[m.id] = cur.includes('SUPER_ADMIN') ? cur : [...cur, 'SUPER_ADMIN'];
+          return;
+        }
+        const cur = next[m.id] ?? m.defaultRoles;
         next[m.id] = cur.filter(r => r !== selectedRole);
       });
       return next;
     });
+    setHasUnsavedPermChanges(true);
   };
 
   const handleRestaurarPadraoCargo = () => {
     setTempPermissions((prev) => {
       const next = { ...prev };
       SYSTEM_MODULES.forEach((m) => {
-        next[m.id] = m.defaultRoles;
+        const cur = next[m.id] ?? m.defaultRoles;
+        const shouldAllow = m.defaultRoles.includes(selectedRole);
+        if (shouldAllow && !cur.includes(selectedRole)) {
+          next[m.id] = [...cur, selectedRole];
+        } else if (!shouldAllow && cur.includes(selectedRole)) {
+          next[m.id] = cur.filter(r => r !== selectedRole);
+        }
       });
       return next;
     });
+    setHasUnsavedPermChanges(true);
   };
 
-  const handleSalvarPermissoes = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSalvarPermissoes = (e?: React.SyntheticEvent) => {
+    if (e) e.preventDefault();
     updateModulePermissions(tempPermissions);
-    setFeedback('Permissões de acesso por tipo de usuário salvas com sucesso!');
-    setTimeout(() => setFeedback(null), 3500);
+    setHasUnsavedPermChanges(false);
+    const msg = 'Permissões de acesso por tipo de usuário salvas e sincronizadas com sucesso!';
+    setFeedback(msg);
+    setPermFeedback(msg);
+    setTimeout(() => {
+      setFeedback(null);
+      setPermFeedback(null);
+    }, 3500);
   };
 
   // 1. Dados Gerais da AdeGaswg
@@ -412,7 +438,8 @@ export const ConfiguracoesView: React.FC = () => {
   };
 
   return (
-    <div id="modulo-configuracoes-sistema" className="flex-1 flex flex-col h-full bg-zinc-950 text-zinc-100 overflow-y-auto p-3 sm:p-6 pb-24 lg:pb-6 space-y-4 sm:space-y-6">
+    <div id="modulo-configuracoes-sistema" className="flex-1 min-h-0 h-full bg-zinc-950 text-zinc-100 overflow-y-auto">
+      <div className="p-3 sm:p-6 pb-32 lg:pb-12 space-y-4 sm:space-y-6">
       {/* Cabeçalho da Tela (Adaptado para AdeGaswg) */}
       <div className="space-y-1">
         <h1 className="text-2xl font-bold tracking-tight text-white font-sans flex items-center gap-2">
@@ -924,7 +951,7 @@ export const ConfiguracoesView: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 self-start sm:self-auto">
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
               <button
                 type="button"
                 onClick={handleLiberarTodosCargo}
@@ -951,6 +978,15 @@ export const ConfiguracoesView: React.FC = () => {
               >
                 <RotateCcw className="w-3.5 h-3.5 text-zinc-400" />
                 <span>Padrão</span>
+              </button>
+              <button
+                id="btn-salvar-permissoes-topo"
+                type="button"
+                onClick={handleSalvarPermissoes}
+                className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-zinc-950 font-bold text-xs flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Salvar Permissões</span>
               </button>
             </div>
           </div>
@@ -1081,14 +1117,29 @@ export const ConfiguracoesView: React.FC = () => {
             </div>
           </div>
 
-          {/* Botão de Salvar Permissões (Estilo Idêntico à Imagem 2) */}
+          {/* Botão de Salvar Permissões (sempre visível e clicável) */}
           <div className="pt-3 border-t border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <p className="text-[11px] text-zinc-500">
-              As permissões salvas são aplicadas automaticamente no menu lateral e sincronizadas com a nuvem.
-            </p>
+            <div className="space-y-1">
+              <p className="text-[11px] text-zinc-400">
+                As permissões salvas são aplicadas automaticamente no menu lateral e sincronizadas com a nuvem.
+              </p>
+              {hasUnsavedPermChanges && (
+                <p className="text-[11px] text-amber-400 font-semibold">
+                  Você tem alterações pendentes — clique em &quot;Salvar Permissões&quot; para aplicar.
+                </p>
+              )}
+              {permFeedback && (
+                <p className="text-xs text-emerald-400 font-semibold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{permFeedback}</span>
+                </p>
+              )}
+            </div>
             <button
-              type="submit"
-              className="px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors shadow-lg shadow-emerald-950/40 cursor-pointer shrink-0"
+              id="btn-salvar-permissoes"
+              type="button"
+              onClick={handleSalvarPermissoes}
+              className="px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-zinc-950 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-lg shadow-emerald-950/40 cursor-pointer shrink-0 relative z-10"
             >
               <Save className="w-4 h-4" />
               <span>Salvar Permissões</span>
@@ -1096,6 +1147,7 @@ export const ConfiguracoesView: React.FC = () => {
           </div>
         </form>
       )}
+      </div>
     </div>
   );
 };

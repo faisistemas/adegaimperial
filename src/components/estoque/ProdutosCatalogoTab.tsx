@@ -376,7 +376,7 @@ export const ProdutosCatalogoTab: React.FC = () => {
       const matchCategory = 
         selectedCategory === 'TODAS' || 
         p.category === selectedCategory || 
-        p.category.toLowerCase() === selectedCategory.toLowerCase();
+        (p.category || '').toLowerCase() === selectedCategory.toLowerCase();
 
       const matchSubcategory = 
         selectedSubcategory === 'TODAS' || 
@@ -808,17 +808,17 @@ export const ProdutosCatalogoTab: React.FC = () => {
 
                       {/* Cost Price */}
                       <td className="p-3.5 text-right font-mono font-semibold text-zinc-400">
-                        R$ {prod.costPrice.toFixed(2)}
+                        R$ {(prod.costPrice ?? 0).toFixed(2)}
                       </td>
 
                       {/* Retail Price */}
                       <td className="p-3.5 text-right">
                         <div className="font-mono font-bold text-white text-sm">
-                          R$ {prod.price.toFixed(2)}
+                          R$ {(prod.price ?? 0).toFixed(2)}
                         </div>
-                        {prod.wholesalePrice && (
-                          <div className="text-[10px] font-mono text-zinc-500">
-                            Atacado: R$ {prod.wholesalePrice.toFixed(2)}
+                        {prod.wholesalePrice !== undefined && prod.wholesalePrice > 0 && (
+                          <div className="text-[10px] font-mono text-cyan-400">
+                            Atacado: R$ {(prod.wholesalePrice ?? 0).toFixed(2)}
                           </div>
                         )}
                       </td>

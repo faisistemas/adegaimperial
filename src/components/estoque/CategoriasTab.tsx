@@ -15,6 +15,7 @@ export const CategoriasTab: React.FC = () => {
 
   // Error/Feedback alert
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   // Form
   const [formData, setFormData] = useState<Partial<CategoryItem>>({
@@ -77,6 +78,13 @@ export const CategoriasTab: React.FC = () => {
         color: formData.color || 'amber',
         defaultMarkupPercent: Number(formData.defaultMarkupPercent) || 60,
       });
+      setSuccessMessage(`Categoria "${trimmedName}" salva no banco de dados!`);
+      setTimeout(() => setSuccessMessage(null), 3500);
+    }
+
+    if (editingCategory) {
+      setSuccessMessage(`Categoria "${trimmedName}" atualizada no banco de dados!`);
+      setTimeout(() => setSuccessMessage(null), 3500);
     }
 
     setIsModalOpen(false);
@@ -96,7 +104,23 @@ export const CategoriasTab: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Alert banner if any error */}
+      {/* Alert banner if any error or success */}
+      {successMessage && (
+        <div className="bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 p-4 rounded-xl flex items-center justify-between text-xs animate-in fade-in">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{successMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMessage(null)}
+            className="p-1 rounded text-emerald-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {errorMessage && (
         <div className="bg-rose-500/15 border border-rose-500/30 text-rose-300 p-4 rounded-xl flex items-center justify-between text-xs animate-in fade-in">
           <div className="flex items-center gap-2.5">
@@ -138,7 +162,10 @@ export const CategoriasTab: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredCategories.map((cat) => {
           const linkedProducts = products.filter(
-            (p) => p.category === cat.slug || p.category === cat.id || p.category.toLowerCase() === cat.name.toLowerCase()
+            (p) =>
+              p.category === cat.slug ||
+              p.category === cat.id ||
+              (p.category || '').toLowerCase() === cat.name.toLowerCase()
           );
 
           return (
