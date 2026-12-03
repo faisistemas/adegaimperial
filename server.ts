@@ -215,28 +215,37 @@ async function startServer() {
         return res.status(200).json({ source: 'local', error: error.message, orders: [] });
       }
 
-      const formattedOrders = (data || []).map((row: any) => ({
-        id: row.id,
-        code: row.code || (row.nfce_number ? `#${row.nfce_number}` : `#${row.id.replace(/\D/g, '') || row.id}`),
-        storeId: row.store_id || 'store-1',
-        createdAt: row.created_at,
-        items: Array.isArray(row.items) ? row.items : [],
-        subtotal: Number(row.total || 0) + Number(row.discount || 0),
-        discount: Number(row.discount || 0),
-        serviceFee: 0,
-        deliveryFee: 0,
-        total: Number(row.total || 0),
-        payment: {
-          method: row.payment_method || 'DINHEIRO',
-          amount: Number(row.total || 0),
-        },
-        status: row.status || 'COMPLETED',
-        orderType: row.type || row.order_type || 'PDV_BALCAO',
-        customerName: row.customer_name,
-        customerCpf: row.customer_cpf,
-        operatorName: row.operator_name || 'Operador',
-        nfceKey: row.nfce_key,
-      }));
+      const formattedOrders = (data || []).map((row: any) => {
+        const totalVal = Number(row.total || 0);
+        const discountVal = Number(row.discount || 0);
+        const paymentDetails = row.payment_details && typeof row.payment_details === 'object' ? row.payment_details : {};
+        return {
+          id: row.id,
+          code: row.code || (row.nfce_number ? `#${row.nfce_number}` : `#${row.id.replace(/\D/g, '') || row.id}`),
+          storeId: row.store_id || 'store-1',
+          createdAt: row.created_at,
+          items: Array.isArray(row.items) ? row.items : [],
+          subtotal: row.subtotal !== null && row.subtotal !== undefined ? Number(row.subtotal) : (totalVal + discountVal),
+          discount: discountVal,
+          serviceFee: Number(row.service_fee || 0),
+          deliveryFee: Number(row.delivery_fee || 0),
+          total: totalVal,
+          payment: {
+            method: row.payment_method || 'DINHEIRO',
+            amount: totalVal,
+            ...paymentDetails,
+          },
+          status: row.status || 'COMPLETED',
+          orderType: row.order_type || row.type || 'PDV_BALCAO',
+          tableNumber: row.table_number ?? undefined,
+          comandaNumber: row.comanda_number ?? undefined,
+          customerName: row.customer_name,
+          customerCpf: row.customer_cpf,
+          operatorName: row.operator_name || 'Operador',
+          nfceKey: row.nfce_key,
+          nfceProtocol: row.nfce_protocol || undefined,
+        };
+      });
 
       return res.json({ source: 'supabase', orders: formattedOrders });
     } catch (err: any) {
@@ -255,16 +264,27 @@ async function startServer() {
       const order = req.body;
       const dbOrder = {
         id: order.id,
-        customer_name: order.customerName || null,
-        customer_cpf: order.customerCpf || null,
-        items: order.items || [],
-        total: Number(order.total) || 0,
+        code: order.code || null,
+        store_id: order.storeId || 'store-1',
+        subtotal: Number(order.subtotal ?? ((Number(order.total) || 0) + (Number(order.discount) || 0))),
         discount: Number(order.discount) || 0,
-        payment_method: order.payment?.method || order.paymentMethod || 'DINHEIRO',
+        service_fee: Number(order.serviceFee) || 0,
+        delivery_fee: Number(order.deliveryFee) || 0,
+        total: Number(order.total) || 0,
         status: order.status || 'COMPLETED',
         type: order.orderType || order.type || 'PDV_BALCAO',
+        order_type: order.orderType || order.type || 'PDV_BALCAO',
+        table_number: order.tableNumber ?? null,
+        comanda_number: order.comandaNumber ?? null,
+        customer_name: order.customerName || null,
+        customer_cpf: order.customerCpf || null,
+        operator_name: order.operatorName || null,
         nfce_number: order.code ? String(order.code).replace(/\D/g, '') : null,
         nfce_key: order.nfceKey || null,
+        nfce_protocol: order.nfceProtocol || null,
+        payment_method: order.payment?.method || order.paymentMethod || 'DINHEIRO',
+        payment_details: order.payment || null,
+        items: order.items || [],
         created_at: new Date().toISOString(),
       };
 

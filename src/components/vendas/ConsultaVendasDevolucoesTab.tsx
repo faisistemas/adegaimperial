@@ -7,9 +7,11 @@ import {
 } from 'lucide-react';
 import { useAdega } from '../../context/AdegaContext';
 import { Order, DevolucaoVenda, MotivoDevolucao, DestinoItemDevolvido, FormaReembolsoDevolucao } from '../../types';
+import { ThermalReceiptModal } from '../pdv/ThermalReceiptModal';
+import { parseOrderDateTime } from '../../utils/thermalPrinter';
 
 export const ConsultaVendasDevolucoesTab: React.FC = () => {
-  const { orders, devolucoesVendas, realizarDevolucaoVenda, currentUser } = useAdega();
+  const { orders, devolucoesVendas, realizarDevolucaoVenda, currentUser, activeStore } = useAdega();
 
   // Sub-abas locais: 'vendas' | 'historico_devolucoes'
   const [subView, setSubView] = useState<'vendas' | 'historico_devolucoes'>('vendas');
@@ -22,6 +24,7 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
 
   // Modais
   const [selectedOrderDetails, setSelectedOrderDetails] = useState<Order | null>(null);
+  const [receiptOrderToPrint, setReceiptOrderToPrint] = useState<Order | null>(null);
   const [devolucaoOrderModal, setDevolucaoOrderModal] = useState<Order | null>(null);
   const [viewDevolucaoDetails, setViewDevolucaoDetails] = useState<DevolucaoVenda | null>(null);
 
@@ -779,9 +782,14 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
 
             <div className="p-5 overflow-y-auto space-y-4 font-mono text-xs bg-zinc-950/60 text-zinc-300">
               <div className="text-center border-b border-zinc-800 pb-3">
-                <div className="font-bold text-white text-sm">ADEGASWG LTDA</div>
+                <div className="font-bold text-white text-sm uppercase">{activeStore.name}</div>
                 <div className="text-[11px] text-zinc-400">DANFE NFC-e - Documento Auxiliar da Nota Fiscal</div>
-                <div className="text-[10px] text-zinc-500 mt-0.5">Emissão: {selectedOrderDetails.createdAt}</div>
+                <div className="text-[10px] text-zinc-500 mt-0.5">
+                  Emissão: {(() => {
+                    const { dateStr, timeStr } = parseOrderDateTime(selectedOrderDetails.createdAt);
+                    return `${dateStr} ${timeStr}`;
+                  })()}
+                </div>
               </div>
 
               <div>
@@ -790,19 +798,28 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                   <span>TOTAL</span>
                 </div>
                 <div className="divide-y divide-zinc-900 pt-1">
-                  {(selectedOrderDetails.items || []).map((it, idx) => (
+                  {(selectedOrderDetails.items || []).map((it, idx) => {
+                    const isPack = it.saleMode === 'FARDO' || it.saleMode === 'ATACADO' || Boolean(it.isWholesale);
+                    const packUnits = it.unitsPerPack || it.product?.unitsPerPackage || it.product?.fatorConversaoEmbalagem || 1;
+                    const modeLabel = it.isDose
+                      ? 'Dose Fracionada'
+                      : isPack && packUnits > 1
+                      ? `${it.saleMode === 'ATACADO' || it.isWholesale ? 'Atacado' : 'Fardo'} (${packUnits} un)`
+                      : 'Unidade';
+                    return (
                     <div key={idx} className="py-1.5 flex justify-between">
                       <div>
                         <div className="font-bold text-white">{it.quantity || 1}x {it.product?.name || 'Item'}</div>
                         <div className="text-[10px] text-zinc-500">
-                          {it.isDose ? 'Dose Fracionada' : 'Garrafa Fechada'} @ R$ {(it.unitPrice || (it.totalPrice / (it.quantity || 1)) || 0).toFixed(2)}
+                          {modeLabel} @ R$ {(it.unitPrice || (it.totalPrice / (it.quantity || 1)) || 0).toFixed(2)}
                         </div>
                       </div>
                       <div className="font-bold text-white">
                         R$ {(it.totalPrice || 0).toFixed(2)}
                       </div>
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
               </div>
 
@@ -846,6 +863,17 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
 
             <div className="p-3 border-t border-zinc-800 flex justify-end gap-2 bg-zinc-950">
               <button
+                onClick={() => {
+                  const target = selectedOrderDetails;
+                  setSelectedOrderDetails(null);
+                  setReceiptOrderToPrint(target);
+                }}
+                className="px-4 py-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 rounded-lg text-xs font-bold flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Imprimir Cupom Térmico
+              </button>
+              <button
                 onClick={() => setSelectedOrderDetails(null)}
                 className="px-4 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-white rounded-lg text-xs font-semibold"
               >
@@ -855,6 +883,13 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ThermalReceiptModal
+        isOpen={Boolean(receiptOrderToPrint)}
+        onClose={() => setReceiptOrderToPrint(null)}
+        order={receiptOrderToPrint}
+        store={activeStore}
+      />
 
       {/* MODAL: COMPROVANTE DE DEVOLUÇÃO */}
       {viewDevolucaoDetails && (

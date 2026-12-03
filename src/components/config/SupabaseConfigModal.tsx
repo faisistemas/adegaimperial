@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Database, CheckCircle2, AlertTriangle, RefreshCw, Copy, Check, ExternalLink, X, ShieldCheck, Terminal, Layers } from 'lucide-react';
 import { useAdega } from '../../context/AdegaContext';
 import { getSupabaseClient, checkBackendSupabaseStatus } from '../../lib/supabase';
+import { parseOrderTimestamp } from '../../utils/thermalPrinter';
 
 interface SupabaseConfigModalProps {
   isOpen: boolean;
@@ -136,7 +137,10 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
                 type: o.orderType || (o as any).type || 'PDV_BALCAO',
                 nfce_number: o.code ? String(o.code).replace(/\D/g, '') : null,
                 nfce_key: o.nfceKey || null,
-                created_at: o.createdAt ? new Date(o.createdAt).toISOString() : new Date().toISOString(),
+                created_at: (() => {
+                  const ts = parseOrderTimestamp(o.createdAt);
+                  return ts > 0 ? new Date(ts).toISOString() : new Date().toISOString();
+                })(),
               }));
             if (formattedOrders.length > 0) {
               const { error: oErr } = await sb.from('pedidos').upsert(formattedOrders);

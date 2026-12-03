@@ -29,7 +29,7 @@ import {
 import { playSuccessBeep, playCashDrawerSound, playErrorBuzz } from '../../utils/peripheralUtils';
 
 export const ImpressorasTermicasView: React.FC = () => {
-  const { activeStore, orders, tables, currentUser, peripheralSettings } = useAdega();
+  const { activeStore, orders, tables, currentUser, peripheralSettings, systemLogo } = useAdega();
 
   // Active sub-tab
   const [activeTab, setActiveTab] = useState<'ROUTING' | 'SIMULATOR' | 'SPOOLER' | 'GUIDE'>('ROUTING');
@@ -197,7 +197,7 @@ export const ImpressorasTermicasView: React.FC = () => {
   // Generate Current Ticket Details
   const getTicketData = () => {
     if (selectedTicketType === 'PDV') {
-      return generatePdvReceipt(sampleOrder, activeStore, previewPaperWidth);
+      return generatePdvReceipt(sampleOrder, activeStore, previewPaperWidth, systemLogo);
     }
     if (selectedTicketType === 'COZINHA') {
       return generateKitchenTicket(

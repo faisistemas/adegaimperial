@@ -459,7 +459,31 @@ export function printThermalViaBrowser(htmlContent: string, widthMm: 80 | 58 = 8
 // AUXILIARES DE FORMATAÇÃO FISCAL PARA O COMPROVANTE TÉRMICO
 // ----------------------------------------------------------------------
 
-function parseOrderDateTime(createdAt?: string): { dateStr: string; timeStr: string } {
+export function parseOrderTimestamp(createdAt?: string): number {
+  if (!createdAt) return 0;
+  const trimmed = createdAt.trim();
+  if (!trimmed) return 0;
+
+  // Formato brasileiro: DD/MM/YYYY[, ]HH:MM(:SS)?
+  const brMatch = trimmed.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[,\s]+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (brMatch) {
+    const [, dd, mm, yyyy, hh = '00', min = '00', ss = '00'] = brMatch;
+    const parsed = new Date(
+      Number(yyyy),
+      Number(mm) - 1,
+      Number(dd),
+      Number(hh),
+      Number(min),
+      Number(ss)
+    );
+    if (!isNaN(parsed.getTime())) return parsed.getTime();
+  }
+
+  const parsed = new Date(trimmed);
+  return isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+}
+
+export function parseOrderDateTime(createdAt?: string): { dateStr: string; timeStr: string } {
   const now = new Date();
   if (!createdAt) {
     return {
@@ -467,15 +491,23 @@ function parseOrderDateTime(createdAt?: string): { dateStr: string; timeStr: str
       timeStr: now.toLocaleTimeString('pt-BR'),
     };
   }
-  if (createdAt.includes(',')) {
-    const parts = createdAt.split(',');
+  const trimmed = createdAt.trim();
+
+  // ISO ou parseável nativamente quando não é DD/MM/YYYY ambíguo
+  const brMatch = trimmed.match(/^(\d{2}\/\d{2}\/\d{4})(?:[,\s]+(\d{2}:\d{2}(?::\d{2})?))?/);
+  if (brMatch) {
+    const rawTime = brMatch[2];
+    const timeStr = rawTime
+      ? (rawTime.length === 5 ? `${rawTime}:00` : rawTime)
+      : now.toLocaleTimeString('pt-BR');
     return {
-      dateStr: parts[0].trim(),
-      timeStr: (parts[1] || '').trim() || now.toLocaleTimeString('pt-BR'),
+      dateStr: brMatch[1],
+      timeStr,
     };
   }
-  if (createdAt.includes('T')) {
-    const d = new Date(createdAt);
+
+  if (trimmed.includes('T') || /^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    const d = new Date(trimmed);
     if (!isNaN(d.getTime())) {
       return {
         dateStr: d.toLocaleDateString('pt-BR'),
@@ -483,17 +515,30 @@ function parseOrderDateTime(createdAt?: string): { dateStr: string; timeStr: str
       };
     }
   }
-  if (createdAt.includes(' ')) {
-    const parts = createdAt.split(' ');
+
+  if (trimmed.includes(',')) {
+    const parts = trimmed.split(',');
+    return {
+      dateStr: parts[0].trim(),
+      timeStr: (parts[1] || '').trim() || now.toLocaleTimeString('pt-BR'),
+    };
+  }
+  if (trimmed.includes(' ')) {
+    const parts = trimmed.split(' ');
     return {
       dateStr: parts[0].trim(),
       timeStr: (parts[1] || '').trim() || now.toLocaleTimeString('pt-BR'),
     };
   }
   return {
-    dateStr: createdAt,
+    dateStr: trimmed,
     timeStr: now.toLocaleTimeString('pt-BR'),
   };
+}
+
+export function getStoreCode(store?: Partial<Store> | null): string {
+  const numeric = String(store?.id || '').replace(/\D/g, '');
+  return (numeric || '001').padStart(4, '0');
 }
 
 function getProductBarcode(product?: { barcode?: string; id?: string }, index: number = 0): string {
@@ -535,10 +580,13 @@ function getPaymentMethodLabel(method?: string): string {
 export function generatePdvReceipt(
   order: Order,
   store: Store,
-  widthMm: 80 | 58 = 80
+  widthMm: 80 | 58 = 80,
+  logoUrl: string = '/logo.jpg'
 ): { text: string; html: string; escPosBytes: Uint8Array } {
   const colWidth = widthMm === 80 ? 48 : 32;
   const line = '-'.repeat(colWidth);
+  const storeCode = getStoreCode(store);
+  const resolvedLogo = logoUrl || '/logo.jpg';
 
   const items = order.items || [];
   const totalItemsCount = items.reduce((sum, item) => sum + (item.quantity ?? 1), 0);
@@ -576,9 +624,9 @@ export function generatePdvReceipt(
   // ----------------------------------------------------
   const lines: string[] = [];
   lines.push(`         [ LOGOMARCA: ${store.name.toUpperCase()} ]`);
-  lines.push(`${store.name.toUpperCase()} - #0103`);
+  lines.push(`${store.name.toUpperCase()} - #${storeCode}`);
   lines.push(`CNPJ-${store.cnpj}  ${dateStr}`);
-  lines.push(`${store.address.toUpperCase()}, ${store.city.toUpperCase()}-${store.state.toUpperCase()}`);
+  lines.push(`${store.address.toUpperCase()}${store.city ? `, ${store.city.toUpperCase()}-${store.state.toUpperCase()}` : ''}`);
   lines.push(`DANFE NFC-e Documento Auxiliar`);
   lines.push(`da Nota Fiscal de Consumidor Eletronica`);
   lines.push(widthMm === 80 ? `ITEM CODIGO            DESCRICAO                TOT. ITEM(R$)` : `ITEM CODIGO        DESC   TOT(R$)`);
@@ -586,8 +634,20 @@ export function generatePdvReceipt(
   items.forEach((item, idx) => {
     const itemNum = String(idx + 1).padStart(3, '0');
     const barcode = getProductBarcode(item.product, idx);
-    const unit = item.isDose ? 'ML' : (item.product?.tipoEmbalagem || (item.weightKg ? 'KG' : 'PC'));
-    const rawDesc = item.isDose ? `DOSE 50ML ${item.product.name.toUpperCase()}` : item.product.name.toUpperCase();
+    const isPack = item.saleMode === 'FARDO' || item.saleMode === 'ATACADO' || Boolean(item.isWholesale);
+    const packSize = item.unitsPerPack || item.product?.unitsPerPackage || item.product?.fatorConversaoEmbalagem || 1;
+    const unit = item.isDose
+      ? 'ML'
+      : isPack
+      ? (item.product?.saleType === 'CAIXA' || item.product?.tipoEmbalagem === 'CAIXA' ? 'CX' : 'FD')
+      : item.weightKg
+      ? 'KG'
+      : 'UN';
+    const rawDesc = item.isDose
+      ? `DOSE ${item.product?.doseVolumeMl || 50}ML ${item.product.name.toUpperCase()}`
+      : isPack && packSize > 1
+      ? `${item.product.name.toUpperCase()} (${unit} ${packSize}UN${item.saleMode === 'ATACADO' || item.isWholesale ? ' ATACADO' : ''})`
+      : item.product.name.toUpperCase();
     const truncatedDesc = `${rawDesc} ${unit}`.substring(0, widthMm === 80 ? 24 : 14);
     const totPrice = (item.totalPrice ?? (item.quantity * item.unitPrice)).toFixed(2).replace('.', ',');
 
@@ -621,7 +681,7 @@ export function generatePdvReceipt(
 
   lines.push(`Trib aprox: R$ ${fedTax.toFixed(2).replace('.', ',')} Fed, R$ ${stateTax.toFixed(2).replace('.', ',')} Est e`);
   lines.push(`R$ 0,00 Mun Fonte: IBPT`);
-  lines.push(`LJ:0103 PDV:001 NSU:${nsu} O:001090 A:001083 COO:${coo}`);
+  lines.push(`LJ:${storeCode} PDV:001 NSU:${nsu} O:001090 A:001083 COO:${coo}`);
   lines.push(`Numero ${numeroNota} Serie 203 Emissao ${dateStr} ${timeStr}`);
   lines.push(sefazUrl);
   lines.push(formattedKey);
@@ -638,7 +698,7 @@ export function generatePdvReceipt(
 
   lines.push(line);
   lines.push(`                    CUPOM DE TROCA`);
-  lines.push(`DATA:${dateStr} LJ:0103 ECF:001 COD:${coo} NSU:${nsu}`);
+  lines.push(`DATA:${dateStr} LJ:${storeCode} ECF:001 COD:${coo} NSU:${nsu}`);
   items.slice(0, 3).forEach((item, idx) => {
     const bc = getProductBarcode(item.product, idx);
     lines.push(`${bc} ${item.product.name.toUpperCase().substring(0, 30)}`);
@@ -654,18 +714,18 @@ export function generatePdvReceipt(
   const html = `
     <!-- Logomarca Oficial -->
     <div style="text-align: center; margin-bottom: 6px;">
-      <img src="/logo.jpg" alt="Logo ADEGASWG" style="max-height: 48px; max-width: 140px; object-fit: contain; display: inline-block; filter: grayscale(100%) contrast(160%);" />
+      <img src="${resolvedLogo}" alt="Logo ${store.name}" style="max-height: 48px; max-width: 140px; object-fit: contain; display: inline-block; filter: grayscale(100%) contrast(160%);" />
     </div>
 
     <!-- Cabeçalho da Empresa -->
     <div class="center bold" style="font-size: 12px; letter-spacing: 0.5px; line-height: 1.2;">
-      ${store.name.toUpperCase()} - #0103
+      ${store.name.toUpperCase()} - #${storeCode}
     </div>
     <div class="center" style="font-size: 10px; margin-top: 1px;">
       CNPJ-${store.cnpj}&nbsp;&nbsp;${dateStr}
     </div>
     <div class="center" style="font-size: 9px; margin-top: 1px; text-transform: uppercase;">
-      ${store.address}, ${store.city}-${store.state}
+      ${store.address}${store.city ? `, ${store.city}-${store.state}` : ''}
     </div>
     <div class="center bold" style="font-size: 10px; margin-top: 4px;">
       DANFE NFC-e Documento Auxiliar
@@ -689,9 +749,19 @@ export function generatePdvReceipt(
           .map((item, index) => {
             const itemNum = String(index + 1).padStart(3, '0');
             const barcode = getProductBarcode(item.product, index);
-            const unit = item.isDose ? 'ML' : (item.product?.tipoEmbalagem || (item.weightKg ? 'KG' : 'PC'));
-            const desc = item.isDose 
-              ? `DOSE 50ML ${item.product.name.toUpperCase()}` 
+            const isPack = item.saleMode === 'FARDO' || item.saleMode === 'ATACADO' || Boolean(item.isWholesale);
+            const packSize = item.unitsPerPack || item.product?.unitsPerPackage || item.product?.fatorConversaoEmbalagem || 1;
+            const unit = item.isDose
+              ? 'ML'
+              : isPack
+              ? (item.product?.saleType === 'CAIXA' || item.product?.tipoEmbalagem === 'CAIXA' ? 'CX' : 'FD')
+              : item.weightKg
+              ? 'KG'
+              : 'UN';
+            const desc = item.isDose
+              ? `DOSE ${item.product?.doseVolumeMl || 50}ML ${item.product.name.toUpperCase()}`
+              : isPack && packSize > 1
+              ? `${item.product.name.toUpperCase()} (${unit} ${packSize}UN${item.saleMode === 'ATACADO' || item.isWholesale ? ' ATACADO' : ''})`
               : `${item.product.name.toUpperCase()} ${unit}`;
             const totPrice = (item.totalPrice ?? (item.quantity * item.unitPrice)).toFixed(2).replace('.', ',');
             const qty = item.quantity ?? 1;
@@ -773,7 +843,7 @@ export function generatePdvReceipt(
 
     <!-- Identificação do Caixa / Terminal -->
     <div style="font-size: 8.5px; margin-top: 4px;">
-      LJ:0103 PDV:001 NSU:${nsu} O:001090 A:001083 COO:${coo}
+      LJ:${storeCode} PDV:001 NSU:${nsu} O:001090 A:001083 COO:${coo}
     </div>
     <div style="font-size: 8.5px;">
       Numero ${numeroNota} Serie 203 Emissao ${dateStr} ${timeStr}
@@ -828,7 +898,7 @@ export function generatePdvReceipt(
       CUPOM DE TROCA
     </div>
     <div class="center" style="font-size: 8.5px; margin-top: 2px;">
-      DATA:${dateStr} LJ:0103 ECF:001 COD:${coo} NSU:${nsu}
+      DATA:${dateStr} LJ:${storeCode} ECF:001 COD:${coo} NSU:${nsu}
     </div>
     <div style="font-size: 8px; margin-top: 3px; line-height: 1.25;">
       ${items

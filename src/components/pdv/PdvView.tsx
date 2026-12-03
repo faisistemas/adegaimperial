@@ -60,6 +60,12 @@ export const PdvView: React.FC = () => {
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [lastCompletedOrder, setLastCompletedOrder] = useState<Order | null>(orders[0] || null);
 
+  useEffect(() => {
+    if (!lastCompletedOrder && orders.length > 0) {
+      setLastCompletedOrder(orders[0]);
+    }
+  }, [orders, lastCompletedOrder]);
+
   // Cash & Security Modals
   const [sangriaModalOpen, setSangriaModalOpen] = useState(false);
   const [suprimentoModalOpen, setSuprimentoModalOpen] = useState(false);
@@ -501,7 +507,11 @@ export const PdvView: React.FC = () => {
       undefined,
       undefined,
       customerCpf,
-      customerName
+      customerName,
+      undefined,
+      undefined,
+      undefined,
+      discountValue
     );
 
     setLastCompletedOrder(newOrder);

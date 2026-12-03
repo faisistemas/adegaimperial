@@ -7,6 +7,7 @@ import {
 } from '../utils/storage';
 import { getSupabaseClient } from '../lib/supabase';
 import { getUnitsPerPackage } from '../utils/packaging';
+import { parseOrderTimestamp } from '../utils/thermalPrinter';
 import { 
   User, UserRole, Store, Product, Table, Comanda, Order, DoseAuditLog, 
   CashRegisterSession, FiscalDocument, Customer, CartItem, PaymentDetails, OrderStatus, PaymentMethod,
@@ -129,6 +130,7 @@ interface AdegaContextType {
   // Actions
   switchUserRole: (roleUser: User) => void;
   switchStore: (storeId: string) => void;
+  updateStoreConfig: (partial: Partial<Store>) => void;
   completeSale: (
     items: CartItem[], 
     payment: PaymentDetails, 
@@ -139,7 +141,8 @@ interface AdegaContextType {
     customerName?: string,
     deliveryInfo?: Order['deliveryInfo'],
     splitPayments?: MultiPaymentSplit[],
-    customerId?: string
+    customerId?: string,
+    discountAmount?: number
   ) => Order;
 
   // Consulta de Vendas e Devoluções
@@ -458,8 +461,42 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     return INITIAL_USERS[0];
   });
-  const [stores] = useState<Store[]>(INITIAL_STORES);
-  const [activeStore, setActiveStore] = useState<Store>(INITIAL_STORES[0]);
+  const buildStoreFromSavedDados = (base: Store, raw: any): Store => {
+    if (!raw || typeof raw !== 'object') return base;
+    return {
+      ...base,
+      name: typeof raw.nome === 'string' && raw.nome.trim() ? raw.nome.trim() : (typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : base.name),
+      cnpj: typeof raw.cnpj === 'string' && raw.cnpj.trim() ? raw.cnpj.trim() : base.cnpj,
+      phone: typeof raw.telefone === 'string' && raw.telefone.trim() ? raw.telefone.trim() : (typeof raw.phone === 'string' && raw.phone.trim() ? raw.phone.trim() : base.phone),
+      address: typeof raw.endereco === 'string' && raw.endereco.trim() ? raw.endereco.trim() : (typeof raw.address === 'string' && raw.address.trim() ? raw.address.trim() : base.address),
+      city: typeof raw.city === 'string' ? raw.city : base.city,
+      state: typeof raw.state === 'string' ? raw.state : base.state,
+    };
+  };
+
+  const [stores, setStores] = useState<Store[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('adegaswg_configuracoes_dados') || localStorage.getItem('adega_imperial_configuracoes_dados');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          return INITIAL_STORES.map((s, idx) => (idx === 0 ? buildStoreFromSavedDados(s, parsed) : s));
+        }
+      } catch {}
+    }
+    return INITIAL_STORES;
+  });
+  const [activeStore, setActiveStore] = useState<Store>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('adegaswg_configuracoes_dados') || localStorage.getItem('adega_imperial_configuracoes_dados');
+        if (saved) {
+          return buildStoreFromSavedDados(INITIAL_STORES[0], JSON.parse(saved));
+        }
+      } catch {}
+    }
+    return INITIAL_STORES[0];
+  });
   const [products, setProducts] = useState<Product[]>(() => loadFromStorage(STORAGE_KEYS.PRODUCTS, INITIAL_PRODUCTS));
   const [tables, setTables] = useState<Table[]>(() => loadFromStorage(STORAGE_KEYS.TABLES, INITIAL_TABLES));
   const [customers, setCustomers] = useState<Customer[]>(() => {
@@ -525,7 +562,12 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const [comandas, setComandas] = useState<Comanda[]>(() => loadFromStorage(STORAGE_KEYS.COMANDAS, DEFAULT_INITIAL_COMANDAS));
-  const [orders, setOrders] = useState<Order[]>(() => loadFromStorage(STORAGE_KEYS.ORDERS, DEFAULT_INITIAL_ORDERS));
+  const [orders, setOrders] = useState<Order[]>(() => {
+    const loaded = loadFromStorage(STORAGE_KEYS.ORDERS, DEFAULT_INITIAL_ORDERS);
+    return (Array.isArray(loaded) ? loaded : [])
+      .filter((o) => o && !o.id?.startsWith('SYS_CONFIG_'))
+      .sort((a, b) => parseOrderTimestamp(b.createdAt) - parseOrderTimestamp(a.createdAt));
+  });
 
   // Permissões de Acesso por Cargo aos Módulos do Sistema
   const [modulePermissions, setModulePermissionsState] = useState<Record<string, UserRole[]>>(() => {
@@ -882,7 +924,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       } catch (e) {}
 
-      // 5. Carrega logotipo da Adega do Supabase
+      // 5. Carrega logotipo e dados da loja da Adega do Supabase
       try {
         const sb = getSupabaseClient();
         if (sb) {
@@ -891,6 +933,13 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             const cloudLogo = (data.items as any).logoUrl;
             setSystemLogoState(cloudLogo);
             localStorage.setItem('adegaswg_system_logo', cloudLogo);
+          }
+
+          const { data: storeRow, error: storeErr } = await sb.from('pedidos').select('items').eq('id', 'SYS_CONFIG_STORE').maybeSingle();
+          if (!storeErr && storeRow && storeRow.items && typeof storeRow.items === 'object') {
+            const cloudStore = storeRow.items as Partial<Store>;
+            setActiveStore((prev) => buildStoreFromSavedDados(prev, cloudStore));
+            setStores((prev) => prev.map((s) => (s.id === (cloudStore.id || activeStore.id) ? buildStoreFromSavedDados(s, cloudStore) : s)));
           }
         }
       } catch (e) {}
@@ -1120,28 +1169,39 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               .order('created_at', { ascending: false });
 
             if (!error && Array.isArray(data) && data.length > 0) {
-              fetchedOrders = data.map((row: any) => ({
-                id: row.id,
-                code: row.code || (row.nfce_number ? `#${row.nfce_number}` : `#${row.id.replace(/\D/g, '') || row.id}`),
-                storeId: row.store_id || 'store-1',
-                createdAt: row.created_at,
-                items: Array.isArray(row.items) ? row.items : [],
-                subtotal: Number(row.total || 0) + Number(row.discount || 0),
-                discount: Number(row.discount || 0),
-                serviceFee: 0,
-                deliveryFee: 0,
-                total: Number(row.total || 0),
-                payment: {
-                  method: row.payment_method || 'DINHEIRO',
-                  amount: Number(row.total || 0),
-                },
-                status: row.status || 'COMPLETED',
-                orderType: row.type || row.order_type || 'PDV_BALCAO',
-                customerName: row.customer_name,
-                customerCpf: row.customer_cpf,
-                operatorName: row.operator_name || 'Operador',
-                nfceKey: row.nfce_key,
-              }));
+              fetchedOrders = data.map((row: any) => {
+                const totalVal = Number(row.total || 0);
+                const discountVal = Number(row.discount || 0);
+                const serviceFeeVal = Number(row.service_fee || 0);
+                const deliveryFeeVal = Number(row.delivery_fee || 0);
+                const paymentDetails = row.payment_details && typeof row.payment_details === 'object' ? row.payment_details : {};
+                return {
+                  id: row.id,
+                  code: row.code || (row.nfce_number ? `#${row.nfce_number}` : `#${row.id.replace(/\D/g, '') || row.id}`),
+                  storeId: row.store_id || 'store-1',
+                  createdAt: row.created_at,
+                  items: Array.isArray(row.items) ? row.items : [],
+                  subtotal: row.subtotal !== null && row.subtotal !== undefined ? Number(row.subtotal) : (totalVal + discountVal),
+                  discount: discountVal,
+                  serviceFee: serviceFeeVal,
+                  deliveryFee: deliveryFeeVal,
+                  total: totalVal,
+                  payment: {
+                    method: row.payment_method || 'DINHEIRO',
+                    amount: totalVal,
+                    ...paymentDetails,
+                  },
+                  status: row.status || 'COMPLETED',
+                  orderType: row.order_type || row.type || 'PDV_BALCAO',
+                  tableNumber: row.table_number ?? undefined,
+                  comandaNumber: row.comanda_number ?? undefined,
+                  customerName: row.customer_name,
+                  customerCpf: row.customer_cpf,
+                  operatorName: row.operator_name || 'Operador',
+                  nfceKey: row.nfce_key,
+                  nfceProtocol: row.nfce_protocol || undefined,
+                };
+              });
             }
           }
         }
@@ -1152,9 +1212,12 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             prev.filter((o) => !o.id?.startsWith('SYS_CONFIG_')).forEach((o) => map.set(o.id, o));
             fetchedOrders.forEach((o) => map.set(o.id, { ...(map.get(o.id) || {}), ...o }));
             const merged = Array.from(map.values()).sort((a, b) => {
-              const tA = new Date(a.createdAt).getTime() || 0;
-              const tB = new Date(b.createdAt).getTime() || 0;
-              return tB - tA;
+              const tA = parseOrderTimestamp(a.createdAt);
+              const tB = parseOrderTimestamp(b.createdAt);
+              if (tB !== tA) return tB - tA;
+              const numA = parseInt(String(a.code || a.id).replace(/\D/g, ''), 10) || 0;
+              const numB = parseInt(String(b.code || b.id).replace(/\D/g, ''), 10) || 0;
+              return numB - numA;
             });
             saveToStorage(STORAGE_KEYS.ORDERS, merged);
             return merged;
@@ -1438,6 +1501,15 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ...prev,
       ]);
     }
+  };
+
+  const updateStoreConfig = (partial: Partial<Store>) => {
+    setActiveStore((prev) => {
+      const updated: Store = { ...prev, ...partial };
+      setStores((all) => all.map((s) => (s.id === updated.id ? updated : s)));
+      syncSystemConfigToSupabase('SYS_CONFIG_STORE', updated);
+      return updated;
+    });
   };
 
   // Helper compartilhado para persistir alterações de estoque no Supabase / API local
@@ -2277,24 +2349,36 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     customerCpf?: string,
     customerName?: string,
     deliveryInfo?: Order['deliveryInfo'],
-    splitPayments?: MultiPaymentSplit[]
+    splitPayments?: MultiPaymentSplit[],
+    customerId?: string,
+    discountAmount: number = 0
   ): Order => {
-    const subtotal = items.reduce((acc, it) => acc + it.totalPrice, 0);
-    const serviceFee = orderType === 'MESA' ? subtotal * 0.1 : 0; // 10% opcional de garçom
+    const subtotal = Number(items.reduce((acc, it) => acc + it.totalPrice, 0).toFixed(2));
+    const appliedDiscount = Math.max(0, Number(discountAmount || 0));
+    const serviceFee = orderType === 'MESA' ? Number((subtotal * 0.1).toFixed(2)) : 0; // 10% opcional de garçom
     const deliveryFee = deliveryInfo ? 15.00 : 0;
-    const total = subtotal + serviceFee + deliveryFee;
+    const total = Math.max(0, Number((subtotal - appliedDiscount + serviceFee + deliveryFee).toFixed(2)));
 
-    const orderNumber = orders.length + 101;
+    const maxExistingOrderNum = orders.reduce((maxNum, ord) => {
+      if (!ord || ord.id?.startsWith('SYS_CONFIG_')) return maxNum;
+      const fromCode = parseInt(String(ord.code || '').replace(/\D/g, ''), 10);
+      const fromId = parseInt(String(ord.id || '').replace(/^ord-(\d+).*$/, '$1'), 10);
+      const candidate = Math.max(isNaN(fromCode) ? 0 : fromCode, isNaN(fromId) ? 0 : fromId);
+      return candidate > maxNum ? candidate : maxNum;
+    }, 100);
+    const orderNumber = maxExistingOrderNum + 1;
+    const uniqueSuffix = Date.now().toString(36);
     const { key, protocol } = generateNfceKey(activeStore.cnpj, orderNumber);
 
+    const nowDate = new Date();
     const newOrder: Order = {
-      id: `ord-${orderNumber}`,
+      id: `ord-${orderNumber}-${uniqueSuffix}`,
       code: `#${orderNumber}`,
       storeId: activeStore.id,
-      createdAt: new Date().toLocaleDateString('pt-BR') + ' ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+      createdAt: `${nowDate.toLocaleDateString('pt-BR')} ${nowDate.toLocaleTimeString('pt-BR')}`,
       items,
       subtotal,
-      discount: 0,
+      discount: appliedDiscount,
       serviceFee,
       deliveryFee,
       total,
@@ -2347,8 +2431,8 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
           changedProductIds.add(targetProd.id);
         });
-      } else if (item.isDose && item.product.isFractionable) {
-        // 2. Venda fracionada de dose avulsa
+      } else if (item.isDose && item.product.isFractionable && orderType !== 'MESA' && orderType !== 'COMANDA') {
+        // 2. Venda fracionada de dose avulsa (para MESA/COMANDA a dose já foi debitada no lançamento)
         const targetProd = workingProducts.get(item.product.id);
         if (targetProd && targetProd.isFractionable) {
           const { updatedProduct, audit } = computeDoseDeduction(
@@ -2558,16 +2642,27 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // Sincronização em segundo plano com o backend Supabase
     const dbOrderPayload = {
       id: newOrder.id,
-      customer_name: newOrder.customerName || null,
-      customer_cpf: newOrder.customerCpf || null,
-      items: newOrder.items || [],
-      total: Number(newOrder.total) || 0,
+      code: newOrder.code,
+      store_id: newOrder.storeId,
+      subtotal: Number(newOrder.subtotal) || 0,
       discount: Number(newOrder.discount) || 0,
-      payment_method: newOrder.payment?.method || 'DINHEIRO',
+      service_fee: Number(newOrder.serviceFee) || 0,
+      delivery_fee: Number(newOrder.deliveryFee) || 0,
+      total: Number(newOrder.total) || 0,
       status: newOrder.status || 'COMPLETED',
       type: newOrder.orderType || 'PDV_BALCAO',
-      nfce_number: newOrder.code ? String(newOrder.code).replace(/\D/g, '') : null,
+      order_type: newOrder.orderType || 'PDV_BALCAO',
+      table_number: newOrder.tableNumber ?? null,
+      comanda_number: newOrder.comandaNumber ?? null,
+      customer_name: newOrder.customerName || null,
+      customer_cpf: newOrder.customerCpf || null,
+      operator_name: newOrder.operatorName || null,
+      nfce_number: String(orderNumber),
       nfce_key: newOrder.nfceKey || null,
+      nfce_protocol: newOrder.nfceProtocol || null,
+      payment_method: newOrder.payment?.method || 'DINHEIRO',
+      payment_details: newOrder.payment || null,
+      items: newOrder.items || [],
       created_at: new Date().toISOString(),
     };
 
@@ -3119,31 +3214,33 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const table = tables.find((t) => t.id === tableId);
     if (!table || table.totalAmount <= 0) return null;
 
-    const baseProduct: Product = products[0] || {
-      id: 'prod-servico-mesa',
-      name: `Consumo Mesa ${table.number}`,
-      barcode: `SRV-MESA-${table.number}`,
-      category: 'SERVICOS',
-      price: table.totalAmount,
-      costPrice: 0,
-      stockUnits: 1,
-      minStockAlert: 0,
-      ncm: '00000000',
-      cfop: '5.933',
-      cstIcms: '000',
-    };
+    const tableItems: CartItem[] = (table.items && table.items.length > 0)
+      ? table.items
+      : [
+          {
+            product: {
+              id: 'prod-servico-mesa',
+              name: `Consumo Mesa ${table.number}`,
+              barcode: `SRV-MESA-${table.number}`,
+              category: 'SERVICOS',
+              price: table.totalAmount,
+              costPrice: 0,
+              stockUnits: 1,
+              minStockAlert: 0,
+              ncm: '00000000',
+              cfop: '5.933',
+              cstIcms: '000',
+            },
+            quantity: 1,
+            isDose: false,
+            unitPrice: table.totalAmount,
+            discount: 0,
+            totalPrice: table.totalAmount,
+            notes: `Fechamento da Mesa 0${table.number}`,
+          },
+        ];
 
-    const dummyItem: CartItem = {
-      product: baseProduct,
-      quantity: 1,
-      isDose: false,
-      unitPrice: table.totalAmount,
-      discount: 0,
-      totalPrice: table.totalAmount,
-      notes: `Fechamento da Mesa 0${table.number}`,
-    };
-
-    const order = completeSale([dummyItem], payment, 'MESA', table.number, undefined, undefined, table.customerName);
+    const order = completeSale(tableItems, payment, 'MESA', table.number, undefined, undefined, table.customerName);
 
     // Se houver cashback acumulado ou cliente fidelidade
     if (table.customerCpf) {
@@ -3226,31 +3323,33 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const com = comandas.find((c) => c.id === comandaId);
     if (!com || com.totalAmount <= 0) return null;
 
-    const baseProduct: Product = products[0] || {
-      id: 'prod-servico-comanda',
-      name: `Consumo Comanda #${com.number}`,
-      barcode: `SRV-CMD-${com.number}`,
-      category: 'SERVICOS',
-      price: com.totalAmount,
-      costPrice: 0,
-      stockUnits: 1,
-      minStockAlert: 0,
-      ncm: '00000000',
-      cfop: '5.933',
-      cstIcms: '000',
-    };
+    const comandaItems: CartItem[] = (com.items && com.items.length > 0)
+      ? com.items
+      : [
+          {
+            product: {
+              id: 'prod-servico-comanda',
+              name: `Consumo Comanda #${com.number}`,
+              barcode: `SRV-CMD-${com.number}`,
+              category: 'SERVICOS',
+              price: com.totalAmount,
+              costPrice: 0,
+              stockUnits: 1,
+              minStockAlert: 0,
+              ncm: '00000000',
+              cfop: '5.933',
+              cstIcms: '000',
+            },
+            quantity: 1,
+            isDose: false,
+            unitPrice: com.totalAmount,
+            discount: 0,
+            totalPrice: com.totalAmount,
+            notes: `Fechamento da Comanda #${com.number}`,
+          },
+        ];
 
-    const dummyItem: CartItem = {
-      product: baseProduct,
-      quantity: 1,
-      isDose: false,
-      unitPrice: com.totalAmount,
-      discount: 0,
-      totalPrice: com.totalAmount,
-      notes: `Fechamento da Comanda #${com.number}`,
-    };
-
-    const order = completeSale([dummyItem], payment, 'COMANDA', undefined, com.number, com.customerCpf, com.customerName);
+    const order = completeSale(comandaItems, payment, 'COMANDA', undefined, com.number, com.customerCpf, com.customerName);
     
     if (com.customerCpf) {
       acumularCashbackCompra(com.customerCpf, com.totalAmount, order.code);
@@ -5078,6 +5177,7 @@ Acerto Liquidado por: ${currentUser.name}
         verifyManagerPin,
         switchUserRole,
         switchStore,
+        updateStoreConfig,
         completeSale,
         debitDoseStock,
         recordDoseLoss,

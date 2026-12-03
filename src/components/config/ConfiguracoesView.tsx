@@ -188,7 +188,7 @@ const ROLES_LIST: { id: UserRole; label: string; handle: string; description: st
 const STORAGE_KEY = 'adegaswg_configuracoes';
 
 export const ConfiguracoesView: React.FC = () => {
-  const { modulePermissions, updateModulePermissions, systemLogo, updateSystemLogo } = useAdega();
+  const { modulePermissions, updateModulePermissions, systemLogo, updateSystemLogo, activeStore, updateStoreConfig } = useAdega();
   const [activeSubTab, setActiveSubTab] = useState<'geral' | 'horarios' | 'feriados' | 'notificacoes' | 'auditoria' | 'permissoes'>('geral');
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -291,12 +291,14 @@ export const ConfiguracoesView: React.FC = () => {
   // 1. Dados Gerais da AdeGaswg
   const [dados, setDados] = useState<DadosAdeGaswg>(() => {
     let base = {
-      nome: 'AdeGaswg LTDA',
-      cnpj: '12.345.678/0001-90',
-      telefone: '(11) 98765-4321',
+      nome: activeStore?.name || 'AdeGaswg LTDA',
+      cnpj: activeStore?.cnpj || '12.345.678/0001-90',
+      telefone: activeStore?.phone || '(11) 98765-4321',
       horarioFuncionamento: 'Seg a Dom: 10:00 - 02:00',
-      endereco: 'Av. Paulista, 1500 - Bela Vista, São Paulo - SP',
-      logoUrl: '/logo.jpg',
+      endereco: activeStore?.address
+        ? `${activeStore.address}${activeStore.city ? `, ${activeStore.city}` : ''}${activeStore.state ? ` - ${activeStore.state}` : ''}`
+        : 'Av. Paulista, 1500 - Bela Vista, São Paulo - SP',
+      logoUrl: systemLogo || '/logo.jpg',
     };
     try {
       const saved = localStorage.getItem(`${STORAGE_KEY}_dados`) || localStorage.getItem(`adega_imperial_configuracoes_dados`);
@@ -426,6 +428,12 @@ export const ConfiguracoesView: React.FC = () => {
       localStorage.setItem(`${STORAGE_KEY}_dados`, JSON.stringify(dados));
       localStorage.setItem(`${STORAGE_KEY}_horarios`, JSON.stringify(horarios));
       localStorage.setItem(`${STORAGE_KEY}_feriados`, JSON.stringify(feriados));
+      updateStoreConfig({
+        name: dados.nome.trim() || activeStore.name,
+        cnpj: dados.cnpj.trim() || activeStore.cnpj,
+        phone: dados.telefone.trim() || activeStore.phone,
+        address: dados.endereco.trim() || activeStore.address,
+      });
       if (dados.logoUrl) {
         updateSystemLogo(dados.logoUrl);
       }

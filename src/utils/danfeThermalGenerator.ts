@@ -1,5 +1,6 @@
 import { DocumentoFiscalCompleto, DocumentoFiscalItem, RegraValidacaoAntiRejeicao } from '../types/fiscalTypes';
 import { Store, Order } from '../types';
+import { getStoreCode, parseOrderDateTime } from './thermalPrinter';
 
 /**
  * Validador Tributário Automático Pré-Emissão (Anti-Rejeição Zero Rejeição)
@@ -113,11 +114,14 @@ export function generateDanfeThermalText(
 
   const lines: string[] = [];
 
+  const storeCode = getStoreCode(store);
+  const { dateStr: issueDate, timeStr: issueTime } = parseOrderDateTime(doc.dataEmissao);
+
   // Cabeçalho com Logomarca e dados da empresa
   lines.push(`         [ LOGOMARCA: ${store.name.toUpperCase()} ]`);
-  lines.push(`${store.name.toUpperCase()} - #0103`);
-  lines.push(`CNPJ-${store.cnpj}  ${doc.dataEmissao.split(' ')[0]}`);
-  lines.push(`${store.address.toUpperCase()}, ${store.city.toUpperCase()}-${store.state.toUpperCase()}`);
+  lines.push(`${store.name.toUpperCase()} - #${storeCode}`);
+  lines.push(`CNPJ-${store.cnpj}  ${issueDate}`);
+  lines.push(`${store.address.toUpperCase()}${store.city ? `, ${store.city.toUpperCase()}-${store.state.toUpperCase()}` : ''}`);
   lines.push(`DANFE NFC-e Documento Auxiliar`);
   lines.push(`da Nota Fiscal de Consumidor Eletronica`);
 
@@ -156,8 +160,8 @@ export function generateDanfeThermalText(
 
   const nsu = '000139';
   const coo = '029158';
-  lines.push(`LJ:0103 PDV:001 NSU:${nsu} O:001090 A:001083 COO:${coo}`);
-  lines.push(`Numero ${String(doc.numeroNota).padStart(9, '0')} Serie ${doc.serie} Emissao ${doc.dataEmissao}`);
+  lines.push(`LJ:${storeCode} PDV:001 NSU:${nsu} O:001090 A:001083 COO:${coo}`);
+  lines.push(`Numero ${String(doc.numeroNota).padStart(9, '0')} Serie ${doc.serie} Emissao ${issueDate} ${issueTime}`);
   lines.push(`http://app.sefaz.${(store.state || 'sp').toLowerCase()}.gov.br/ConsultaNFCe/QRCode.aspx`);
   lines.push(doc.chaveAcesso.replace(/(\d{4})/g, '$1 ').trim());
 

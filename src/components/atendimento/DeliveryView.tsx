@@ -254,7 +254,7 @@ export const DeliveryView: React.FC = () => {
                     {/* Pagamento e Troco */}
                     <div className="pt-1 flex items-center justify-between text-[11px] text-zinc-400 border-t border-zinc-800/80">
                       <span>Pagto: <strong className="text-zinc-200">{ord.formaPagamento}</strong></span>
-                      {ord.trocoPara && (
+                      {(ord.trocoPara ?? 0) > 0 && (
                         <span className="text-emerald-400 font-mono">
                           Troco p/ R$ {(ord.trocoPara ?? 0).toFixed(2)} (R$ {((ord.trocoPara ?? 0) - (ord.totalComTaxa ?? 0)).toFixed(2)})
                         </span>

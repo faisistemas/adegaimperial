@@ -3,7 +3,7 @@ import { Printer, X, Download, CheckCircle2, Usb, Scissors } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react';
 import { Order, Store } from '../../types';
 import { useAdega } from '../../context/AdegaContext';
-import { printThermalViaBrowser, sendEscPosToSerial, generatePdvReceipt, checkWebSerialSupport } from '../../utils/thermalPrinter';
+import { printThermalViaBrowser, sendEscPosToSerial, generatePdvReceipt, checkWebSerialSupport, parseOrderDateTime, getStoreCode } from '../../utils/thermalPrinter';
 import { playSuccessBeep, playCashDrawerSound } from '../../utils/peripheralUtils';
 
 interface ThermalReceiptModalProps {
@@ -20,15 +20,12 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ isOpen
   if (!isOpen || !order) return null;
 
   const isWebSerialAvailable = checkWebSerialSupport();
-  const receiptData = generatePdvReceipt(order, store, 80);
+  const receiptData = generatePdvReceipt(order, store, 80, systemLogo || '/logo.jpg');
+  const storeCode = getStoreCode(store);
 
   const items = order.items || [];
   const totalItemsCount = items.reduce((sum, it) => sum + (it.quantity ?? 1), 0);
-  const now = new Date();
-  const dateStr = order.createdAt ? order.createdAt.split(',')[0].trim() : now.toLocaleDateString('pt-BR');
-  const timeStr = order.createdAt && order.createdAt.includes(',') 
-    ? order.createdAt.split(',')[1].trim() 
-    : now.toLocaleTimeString('pt-BR');
+  const { dateStr, timeStr } = parseOrderDateTime(order.createdAt);
 
   const rawKey = (order.nfceKey || '32170133014556014901652030000122301986636180')
     .replace(/\D/g, '')
@@ -121,9 +118,9 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ isOpen
 
             {/* Cabeçalho do Estabelecimento */}
             <div className="text-center pb-2 leading-tight">
-              <h2 className="font-bold text-[11px] tracking-wide uppercase">{store.name} - #0103</h2>
+              <h2 className="font-bold text-[11px] tracking-wide uppercase">{store.name} - #{storeCode}</h2>
               <p className="text-[9.5px] mt-0.5">CNPJ-{store.cnpj} &nbsp;&nbsp; {dateStr}</p>
-              <p className="text-[8.5px] uppercase mt-0.5">{store.address}, {store.city}-{store.state}</p>
+              <p className="text-[8.5px] uppercase mt-0.5">{store.address}{store.city ? `, ${store.city}-${store.state}` : ''}</p>
               <p className="font-bold text-[9.5px] uppercase mt-1">DANFE NFC-e Documento Auxiliar</p>
               <p className="text-[8.5px]">da Nota Fiscal de Consumidor Eletronica</p>
             </div>
@@ -212,15 +209,15 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ isOpen
                 <span>{paymentMethodName}</span>
                 <span>{(order.payment?.amount || order.total).toFixed(2).replace('.', ',')}</span>
               </div>
-              {order.payment?.change && order.payment.change > 0 && (
+              {(order.payment?.change ?? 0) > 0 && (
                 <>
                   <div className="flex justify-between text-[8px] text-stone-700">
                     <span>VALOR RECEBIDO R$</span>
-                    <span>{(order.payment.receivedAmount || order.total).toFixed(2).replace('.', ',')}</span>
+                    <span>{(order.payment?.receivedAmount || order.total).toFixed(2).replace('.', ',')}</span>
                   </div>
                   <div className="flex justify-between text-[8px] text-stone-700 font-bold">
                     <span>TROCO R$</span>
-                    <span>{order.payment.change.toFixed(2).replace('.', ',')}</span>
+                    <span>{(order.payment?.change ?? 0).toFixed(2).replace('.', ',')}</span>
                   </div>
                 </>
               )}
@@ -234,7 +231,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ isOpen
 
             {/* Identificação de Caixa e Terminal */}
             <div className="text-[8px] text-stone-800 mt-1 space-y-0.5 leading-tight">
-              <p>LJ:0103 PDV:001 NSU:{nsu} O:001090 A:001083 COO:{coo}</p>
+              <p>LJ:{storeCode} PDV:001 NSU:{nsu} O:001090 A:001083 COO:{coo}</p>
               <p>Numero {numeroNota} Serie 203 Emissao {dateStr} {timeStr}</p>
               <p className="break-all text-[7.5px]">{sefazUrl}</p>
               <p className="font-bold tracking-tight text-[8px] break-all">{formattedKey}</p>
@@ -270,7 +267,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ isOpen
             {/* Divisória e Seção Cupom de Troca */}
             <div className="border-t border-dashed border-stone-700 mt-2.5 pt-2 text-center">
               <p className="font-bold text-[9.5px] tracking-wider uppercase">CUPOM DE TROCA</p>
-              <p className="text-[8px] text-stone-700 mt-0.5">DATA:{dateStr} LJ:0103 ECF:001 COD:{coo} NSU:{nsu}</p>
+              <p className="text-[8px] text-stone-700 mt-0.5">DATA:{dateStr} LJ:{storeCode} ECF:001 COD:{coo} NSU:{nsu}</p>
               <div className="text-[7.5px] text-stone-800 mt-1 text-left leading-tight">
                 {items.slice(0, 3).map((it, i) => (
                   <p key={i} className="truncate">
