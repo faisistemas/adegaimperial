@@ -179,6 +179,19 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ isOpen
                           </td>
                         </tr>
                       )}
+                      {item.comboSelection && (
+                        <tr>
+                          <td></td>
+                          <td colSpan={3} className="text-[7.5px] text-stone-700 pl-1 pb-0.5 leading-tight">
+                            {item.comboSelection.chosenComponents.map((c, cIdx) => (
+                              <div key={cIdx}>
+                                &nbsp;&nbsp;- {c.quantityPerCombo * (item.quantity ?? 1)}x {c.productName}
+                                {c.additionalPerUnit > 0 ? ` (+R$ ${(c.additionalPerUnit * c.quantityPerCombo * (item.quantity ?? 1)).toFixed(2).replace('.', ',')})` : ''}
+                              </div>
+                            ))}
+                          </td>
+                        </tr>
+                      )}
                     </React.Fragment>
                   );
                 })}

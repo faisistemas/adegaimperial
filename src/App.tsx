@@ -9,6 +9,7 @@ import { CardapioQrModal } from './components/atendimento/CardapioQrModal';
 
 // Views
 import { VendasEClientesView } from './components/vendas/VendasEClientesView';
+import { CombosView } from './components/combos/CombosView';
 import { PdvView } from './components/pdv/PdvView';
 import { EstoqueDosesView } from './components/estoque/EstoqueDosesView';
 import { MesasView } from './components/atendimento/MesasView';
@@ -66,6 +67,8 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onOpenSalesPage }) => {
     switch (activeTab) {
       case 'vendas':
         return <VendasEClientesView />;
+      case 'combos':
+        return <CombosView />;
       case 'pdv':
         return <VendasEClientesView initialSubTab="pdv" />;
       case 'crm':

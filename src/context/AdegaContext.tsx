@@ -20,7 +20,8 @@ import {
   RotaEntrega, WhatsappNotificacao, ClienteFidelidade, FidelidadeMovimento, FilaEsperaItem,
   DevolucaoVenda, DevolucaoItem, ReservaMesaAmbiente, NotificacaoReserva,
   Fornecedor, PedidoCompra, ItemPedidoCompra, StatusPedidoCompra, 
-  RecebimentoMercadoria, ItemConferenciaRecebimento, StatusRecebimento
+  RecebimentoMercadoria, ItemConferenciaRecebimento, StatusRecebimento,
+  SmartCombo
 } from '../types';
 import { 
   INITIAL_STORES, INITIAL_USERS, INITIAL_PRODUCTS, INITIAL_TABLES, INITIAL_CUSTOMERS,
@@ -225,6 +226,12 @@ interface AdegaContextType {
   finalizarGarrafaAberta: (recipienteId: string) => void;
   salvarFichaTecnica: (ficha: FichaTecnicaCombo) => void;
   excluirFichaTecnica: (produtoCompostoId: string) => void;
+
+  // Módulo de Combos Inteligentes
+  smartCombos: SmartCombo[];
+  saveSmartCombo: (combo: Omit<SmartCombo, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => SmartCombo;
+  toggleSmartComboStatus: (comboId: string) => void;
+  deleteSmartCombo: (comboId: string) => void;
   venderChoppTorneira: (torneiraId: string, volumeLitros: number) => { success: boolean; message: string };
   ajustarFatorPerdaEspuma: (torneiraId: string, novoFatorPercent: number) => void;
   registrarPerdaEstoque: (
@@ -411,6 +418,7 @@ const AdegaContext = createContext<AdegaContextType | undefined>(undefined);
 
 export const DEFAULT_MODULE_PERMISSIONS: Record<string, UserRole[]> = {
   vendas: ['SUPER_ADMIN', 'STORE_MANAGER', 'CASHIER'],
+  combos: ['SUPER_ADMIN', 'STORE_MANAGER', 'CASHIER'],
   compras: ['SUPER_ADMIN', 'STORE_MANAGER'],
   estoque: ['SUPER_ADMIN', 'STORE_MANAGER'],
   mesas: ['SUPER_ADMIN', 'STORE_MANAGER', 'CASHIER', 'WAITER'],
@@ -541,6 +549,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Módulo 3: Estoque Avançado, Fichas Técnicas, Lotes, Chopeiras e Cascos
   const [recipientesAbertos, setRecipientesAbertos] = useState<RecipienteAberto[]>(() => loadFromStorage(STORAGE_KEYS.RECIPIENTES_ABERTOS, INITIAL_RECIPIENTES_ABERTOS));
   const [fichasTecnicas, setFichasTecnicas] = useState<FichaTecnicaCombo[]>(() => loadFromStorage(STORAGE_KEYS.FICHAS_TECNICAS, INITIAL_FICHAS_TECNICAS));
+  const [smartCombos, setSmartCombos] = useState<SmartCombo[]>(() => loadFromStorage(STORAGE_KEYS.SMART_COMBOS, []));
   const [torneirasChopp, setTorneirasChopp] = useState<TorneiraChopp[]>(() => loadFromStorage(STORAGE_KEYS.TORNEIRAS_CHOPP, INITIAL_TORNEIRAS_CHOPP));
   const [vasilhames, setVasilhames] = useState<VasilhameSaldo[]>(() => loadFromStorage(STORAGE_KEYS.VASILHAMES, INITIAL_VASILHAMES));
   const [produtoLotes, setProdutoLotes] = useState<ProdutoLote[]>(() => loadFromStorage(STORAGE_KEYS.PRODUTO_LOTES, INITIAL_PRODUTO_LOTES));
@@ -1030,6 +1039,25 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               });
               const merged = Array.from(map.values());
               saveToStorage(STORAGE_KEYS.FICHAS_TECNICAS, merged);
+              return merged;
+            });
+          }
+
+          const { data: smartComboRow, error: smartComboErr } = await sb
+            .from('pedidos')
+            .select('items')
+            .eq('id', 'SYS_CONFIG_SMART_COMBOS')
+            .maybeSingle();
+
+          if (!smartComboErr && smartComboRow && Array.isArray(smartComboRow.items)) {
+            setSmartCombos((prev) => {
+              const map = new Map<string, SmartCombo>();
+              prev.forEach((c) => map.set(c.id, c));
+              (smartComboRow.items as SmartCombo[]).forEach((c) => {
+                if (c && c.id) map.set(c.id, c);
+              });
+              const merged = Array.from(map.values());
+              saveToStorage(STORAGE_KEYS.SMART_COMBOS, merged);
               return merged;
             });
           }
@@ -1714,7 +1742,11 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       id: `mov-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       dataHora: dataHoraStr,
     };
-    setMovimentacoesEstoque((prev) => [novaMov, ...prev]);
+    setMovimentacoesEstoque((prev) => {
+      const next = [novaMov, ...prev];
+      saveToStorage(STORAGE_KEYS.MOVIMENTACOES_ESTOQUE, next);
+      return next;
+    });
   };
 
   const restockProduct = (productId: string, additionalUnits: number, motivo: string = 'Entrada manual de reposição') => {
@@ -2134,6 +2166,60 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  const saveSmartCombo = (comboInput: Omit<SmartCombo, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }): SmartCombo => {
+    const nowIso = new Date().toISOString();
+    const existing = comboInput.id ? smartCombos.find((c) => c.id === comboInput.id) : undefined;
+    const savedCombo: SmartCombo = {
+      ...comboInput,
+      id: existing?.id || comboInput.id || `scombo-${Date.now()}`,
+      basePrice: Math.max(0, Number(comboInput.basePrice) || 0),
+      active: comboInput.active ?? true,
+      items: comboInput.items || [],
+      choiceGroups: comboInput.choiceGroups || [],
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    const nextCombos = existing
+      ? smartCombos.map((c) => (c.id === savedCombo.id ? savedCombo : c))
+      : [savedCombo, ...smartCombos];
+
+    setSmartCombos(nextCombos);
+    saveToStorage(STORAGE_KEYS.SMART_COMBOS, nextCombos);
+    syncSystemConfigToSupabase('SYS_CONFIG_SMART_COMBOS', nextCombos);
+    setNotifications((prev) => [
+      `Combo Inteligente "${savedCombo.name}" ${existing ? 'atualizado' : 'cadastrado'} com sucesso (R$ ${savedCombo.basePrice.toFixed(2)}).`,
+      ...prev,
+    ]);
+    return savedCombo;
+  };
+
+  const toggleSmartComboStatus = (comboId: string) => {
+    const target = smartCombos.find((c) => c.id === comboId);
+    if (!target) return;
+    const nextCombos = smartCombos.map((c) =>
+      c.id === comboId ? { ...c, active: !c.active, updatedAt: new Date().toISOString() } : c
+    );
+    setSmartCombos(nextCombos);
+    saveToStorage(STORAGE_KEYS.SMART_COMBOS, nextCombos);
+    syncSystemConfigToSupabase('SYS_CONFIG_SMART_COMBOS', nextCombos);
+    setNotifications((prev) => [
+      `Combo "${target.name}" ${target.active ? 'inativado' : 'ativado'}.`,
+      ...prev,
+    ]);
+  };
+
+  const deleteSmartCombo = (comboId: string) => {
+    const target = smartCombos.find((c) => c.id === comboId);
+    const nextCombos = smartCombos.filter((c) => c.id !== comboId);
+    setSmartCombos(nextCombos);
+    saveToStorage(STORAGE_KEYS.SMART_COMBOS, nextCombos);
+    syncSystemConfigToSupabase('SYS_CONFIG_SMART_COMBOS', nextCombos);
+    if (target) {
+      setNotifications((prev) => [`Combo "${target.name}" excluído.`, ...prev]);
+    }
+  };
+
   const venderChoppTorneira = (torneiraId: string, volumeLitros: number): { success: boolean; message: string } => {
     const tap = torneirasChopp.find(t => t.id === torneiraId);
     if (!tap) return { success: false, message: 'Torneira não encontrada.' };
@@ -2447,8 +2533,56 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const workingProducts = new Map<string, Product>(products.map((p) => [p.id, { ...p }]));
     const changedProductIds = new Set<string>();
     const saleDoseAudits: DoseAuditLog[] = [];
+    const saleStockMovements: MovimentacaoEstoque[] = [];
+    const movTimeStr = `${nowDate.toLocaleDateString('pt-BR')} ${nowDate.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
 
     items.forEach((item) => {
+      // 0. Venda de Combo Inteligente (baixa individualmente todos os itens escolhidos e extras, sem estoque próprio)
+      if (item.comboSelection) {
+        const comboQty = Math.max(1, Number(item.quantity) || 1);
+        (item.comboSelection.chosenComponents || []).forEach((comp, compIdx) => {
+          const totalUnits = Math.max(0, Number(comp.quantityPerCombo) || 0) * comboQty;
+          if (totalUnits <= 0) return;
+          const targetProd = workingProducts.get(comp.productId);
+          if (!targetProd) return;
+
+          const saldoAnterior = Number(targetProd.stockUnits) || 0;
+          const saldoPosterior = Math.max(0, saldoAnterior - totalUnits);
+          workingProducts.set(targetProd.id, {
+            ...targetProd,
+            stockUnits: saldoPosterior,
+          });
+          changedProductIds.add(targetProd.id);
+
+          saleStockMovements.push({
+            id: `mov-combo-${Date.now()}-${compIdx}-${Math.floor(Math.random() * 1000)}`,
+            lojaId: activeStore.id,
+            produtoId: targetProd.id,
+            produtoNome: targetProd.name,
+            tipo: 'SAIDA_VENDA',
+            quantidade: -totalUnits,
+            saldoAnterior,
+            saldoPosterior,
+            dataHora: movTimeStr,
+            usuarioNome: currentUser.name,
+            documentoRef: newOrder.code,
+            motivo: `Venda Combo "${item.comboSelection?.comboName}" (${comp.role}${comp.groupName ? `: ${comp.groupName}` : ''}) - Pedido ${newOrder.code}`,
+            custoUnitario: Number(comp.unitCost || targetProd.costPrice) || 0,
+          });
+
+          if (targetProd.exigeVasilhame) {
+            setVasilhames((vas) =>
+              vas.map((v) =>
+                v.produtoId === targetProd.id
+                  ? { ...v, garrafasCheiasComCasco: Math.max(0, v.garrafasCheiasComCasco - totalUnits) }
+                  : v
+              )
+            );
+          }
+        });
+        return;
+      }
+
       // 1. Verifica se o produto vendido é um combo com Ficha Técnica
       const ficha = fichasTecnicas.find(
         f => f.produtoCompostoId === item.product.id || f.produtoCompostoNome.toLowerCase() === item.product.name.toLowerCase()
@@ -2456,7 +2590,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       if (ficha) {
         // Baixa automática de múltiplos insumos (Engenharia do Combo/Copão)
-        ficha.itens.forEach(insumo => {
+        ficha.itens.forEach((insumo, insumoIdx) => {
           const qtdNecessaria = insumo.quantidadeConsumida * item.quantity;
           const targetProd = workingProducts.get(insumo.insumoProdutoId);
           if (!targetProd) return;
@@ -2472,9 +2606,26 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             workingProducts.set(targetProd.id, updatedProduct);
             saleDoseAudits.push(audit);
           } else {
+            const saldoAnterior = Number(targetProd.stockUnits) || 0;
+            const saldoPosterior = Math.max(0, saldoAnterior - qtdNecessaria);
             workingProducts.set(targetProd.id, {
               ...targetProd,
-              stockUnits: Math.max(0, targetProd.stockUnits - qtdNecessaria),
+              stockUnits: saldoPosterior,
+            });
+            saleStockMovements.push({
+              id: `mov-ficha-${Date.now()}-${insumoIdx}-${Math.floor(Math.random() * 1000)}`,
+              lojaId: activeStore.id,
+              produtoId: targetProd.id,
+              produtoNome: targetProd.name,
+              tipo: 'SAIDA_VENDA',
+              quantidade: -qtdNecessaria,
+              saldoAnterior,
+              saldoPosterior,
+              dataHora: movTimeStr,
+              usuarioNome: currentUser.name,
+              documentoRef: newOrder.code,
+              motivo: `Venda Combo "${ficha.produtoCompostoNome}" - Pedido ${newOrder.code}`,
+              custoUnitario: Number(targetProd.costPrice) || 0,
             });
           }
           changedProductIds.add(targetProd.id);
@@ -2510,12 +2661,30 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ? Math.max(1, Number(item.unitsPerPack) || getUnitsPerPackage(targetProd))
           : 1;
         const unitsToDeduct = (Number(item.quantity) || 0) * packFactor;
-        const nextUnits = Math.max(0, (Number(targetProd.stockUnits) || 0) - unitsToDeduct);
+        const saldoAnterior = Number(targetProd.stockUnits) || 0;
+        const nextUnits = Math.max(0, saldoAnterior - unitsToDeduct);
         workingProducts.set(targetProd.id, {
           ...targetProd,
           stockUnits: nextUnits,
         });
         changedProductIds.add(targetProd.id);
+        if (unitsToDeduct > 0 && targetProd.category !== 'SERVICOS') {
+          saleStockMovements.push({
+            id: `mov-sale-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+            lojaId: activeStore.id,
+            produtoId: targetProd.id,
+            produtoNome: targetProd.name,
+            tipo: 'SAIDA_VENDA',
+            quantidade: -unitsToDeduct,
+            saldoAnterior,
+            saldoPosterior: nextUnits,
+            dataHora: movTimeStr,
+            usuarioNome: currentUser.name,
+            documentoRef: newOrder.code,
+            motivo: `Venda ${isPackSale ? (item.isWholesale ? 'Atacado' : 'Fardo') : 'Unidade'} - Pedido ${newOrder.code}`,
+            custoUnitario: Number(targetProd.costPrice) || 0,
+          });
+        }
       }
 
       // 5. Gestão de Vasilhames Retornáveis
@@ -2556,6 +2725,14 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     if (saleDoseAudits.length > 0) {
       setDoseAuditLogs((audits) => [...saleDoseAudits, ...audits]);
+    }
+
+    if (saleStockMovements.length > 0) {
+      setMovimentacoesEstoque((prev) => {
+        const next = [...saleStockMovements, ...prev];
+        saveToStorage(STORAGE_KEYS.MOVIMENTACOES_ESTOQUE, next);
+        return next;
+      });
     }
 
     // Atualizar sessão do caixa (suporte a pagamento único ou múltiplos pagamentos)
@@ -2796,42 +2973,77 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         detalhes: itemDev.detalhes
       });
 
-      // Se o destino for RETORNO_ESTOQUE, devolve as unidades físicas ao estoque (convertendo fardo -> unidades)
+      // Se o destino for RETORNO_ESTOQUE, devolve as unidades físicas ao estoque (convertendo combo ou fardo -> unidades)
       if (itemDev.destino === 'RETORNO_ESTOQUE') {
-        const isPackSale =
-          orderItem.saleMode === 'FARDO' ||
-          orderItem.saleMode === 'ATACADO' ||
-          Boolean(orderItem.isWholesale);
-        const packFactor = isPackSale
-          ? Math.max(1, Number(orderItem.unitsPerPack) || getUnitsPerPackage(orderItem.product))
-          : 1;
-        const returnedUnits = itemDev.quantidade * packFactor;
-        const currentProd = products.find(p => p.id === itemDev.produtoId);
-        const updatedProd = currentProd
-          ? { ...currentProd, stockUnits: currentProd.stockUnits + returnedUnits }
-          : null;
-        setProducts(prev => prev.map(p => (
-          p.id === itemDev.produtoId
-            ? { ...p, stockUnits: p.stockUnits + returnedUnits }
-            : p
-        )));
-        if (updatedProd) {
-          void syncProductsStockToCloud([updatedProd]);
-        }
+        if (orderItem.comboSelection && orderItem.comboSelection.chosenComponents?.length > 0) {
+          const returnedProductsList: Product[] = [];
+          const retQtyByProd = new Map<string, number>();
+          orderItem.comboSelection.chosenComponents.forEach((comp) => {
+            const retUnits = (Number(comp.quantityPerCombo) || 0) * itemDev.quantidade;
+            if (retUnits > 0) {
+              retQtyByProd.set(comp.productId, (retQtyByProd.get(comp.productId) || 0) + retUnits);
+            }
+          });
+          setProducts((prev) =>
+            prev.map((p) => {
+              const add = retQtyByProd.get(p.id) || 0;
+              if (add <= 0) return p;
+              const updated = { ...p, stockUnits: p.stockUnits + add };
+              returnedProductsList.push(updated);
+              registrarMovimentacaoEstoque({
+                lojaId: activeStore.id,
+                produtoId: p.id,
+                produtoNome: p.name,
+                tipo: 'AJUSTE_POSITIVO',
+                quantidade: add,
+                saldoAnterior: p.stockUnits,
+                saldoPosterior: p.stockUnits + add,
+                motivo: `Devolução Combo "${orderItem.comboSelection?.comboName}" (${order.code})`,
+                usuarioNome: currentUser.name,
+                documentoRef: `DEV-${order.code}`,
+              });
+              return updated;
+            })
+          );
+          if (returnedProductsList.length > 0) {
+            void syncProductsStockToCloud(returnedProductsList);
+          }
+        } else {
+          const isPackSale =
+            orderItem.saleMode === 'FARDO' ||
+            orderItem.saleMode === 'ATACADO' ||
+            Boolean(orderItem.isWholesale);
+          const packFactor = isPackSale
+            ? Math.max(1, Number(orderItem.unitsPerPack) || getUnitsPerPackage(orderItem.product))
+            : 1;
+          const returnedUnits = itemDev.quantidade * packFactor;
+          const currentProd = products.find(p => p.id === itemDev.produtoId);
+          const updatedProd = currentProd
+            ? { ...currentProd, stockUnits: currentProd.stockUnits + returnedUnits }
+            : null;
+          setProducts(prev => prev.map(p => (
+            p.id === itemDev.produtoId
+              ? { ...p, stockUnits: p.stockUnits + returnedUnits }
+              : p
+          )));
+          if (updatedProd) {
+            void syncProductsStockToCloud([updatedProd]);
+          }
 
-        // Registrar no Kardex de movimentações de estoque
-        registrarMovimentacaoEstoque({
-          lojaId: activeStore.id,
-          produtoId: itemDev.produtoId,
-          produtoNome: orderItem.product.name,
-          tipo: 'AJUSTE_POSITIVO',
-          quantidade: returnedUnits,
-          saldoAnterior: currentProd ? currentProd.stockUnits : orderItem.product.stockUnits,
-          saldoPosterior: (currentProd ? currentProd.stockUnits : orderItem.product.stockUnits) + returnedUnits,
-          motivo: `Devolução de Venda ${order.code} - ${itemDev.motivo}`,
-          usuarioNome: currentUser.name,
-          documentoRef: `DEV-${order.code}`
-        });
+          // Registrar no Kardex de movimentações de estoque
+          registrarMovimentacaoEstoque({
+            lojaId: activeStore.id,
+            produtoId: itemDev.produtoId,
+            produtoNome: orderItem.product.name,
+            tipo: 'AJUSTE_POSITIVO',
+            quantidade: returnedUnits,
+            saldoAnterior: currentProd ? currentProd.stockUnits : orderItem.product.stockUnits,
+            saldoPosterior: (currentProd ? currentProd.stockUnits : orderItem.product.stockUnits) + returnedUnits,
+            motivo: `Devolução de Venda ${order.code} - ${itemDev.motivo}`,
+            usuarioNome: currentUser.name,
+            documentoRef: `DEV-${order.code}`
+          });
+        }
       } else {
         // PERDA_DESCARTE: Registra em perdas de estoque
         const novaPerda: PerdaEstoqueRecord = {
@@ -5271,6 +5483,10 @@ Acerto Liquidado por: ${currentUser.name}
         finalizarGarrafaAberta,
         salvarFichaTecnica,
         excluirFichaTecnica,
+        smartCombos,
+        saveSmartCombo,
+        toggleSmartComboStatus,
+        deleteSmartCombo,
         venderChoppTorneira,
         ajustarFatorPerdaEspuma,
         registrarPerdaEstoque,

@@ -801,18 +801,29 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                   {(selectedOrderDetails.items || []).map((it, idx) => {
                     const isPack = it.saleMode === 'FARDO' || it.saleMode === 'ATACADO' || Boolean(it.isWholesale);
                     const packUnits = it.unitsPerPack || it.product?.unitsPerPackage || it.product?.fatorConversaoEmbalagem || 1;
-                    const modeLabel = it.isDose
+                    const modeLabel = it.comboSelection
+                      ? `Combo (${it.comboSelection.comboCategory})`
+                      : it.isDose
                       ? 'Dose Fracionada'
                       : isPack && packUnits > 1
                       ? `${it.saleMode === 'ATACADO' || it.isWholesale ? 'Atacado' : 'Fardo'} (${packUnits} un)`
                       : 'Unidade';
                     return (
-                    <div key={idx} className="py-1.5 flex justify-between">
+                    <div key={idx} className="py-1.5 flex justify-between gap-2">
                       <div>
                         <div className="font-bold text-white">{it.quantity || 1}x {it.product?.name || 'Item'}</div>
                         <div className="text-[10px] text-zinc-500">
                           {modeLabel} @ R$ {(it.unitPrice || (it.totalPrice / (it.quantity || 1)) || 0).toFixed(2)}
                         </div>
+                        {it.comboSelection && (
+                          <div className="text-[10px] text-zinc-400 mt-0.5 space-y-0.5">
+                            {it.comboSelection.chosenComponents.map((comp, cIdx) => (
+                              <div key={cIdx}>
+                                • {comp.quantityPerCombo * (it.quantity || 1)}x {comp.productName} ({comp.role})
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                       <div className="font-bold text-white">
                         R$ {(it.totalPrice || 0).toFixed(2)}
@@ -828,6 +839,12 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                   <span>Subtotal:</span>
                   <span>R$ {(selectedOrderDetails.subtotal || 0).toFixed(2)}</span>
                 </div>
+                {(selectedOrderDetails.discount || 0) > 0 && (
+                  <div className="flex justify-between text-emerald-400">
+                    <span>Desconto:</span>
+                    <span>- R$ {(selectedOrderDetails.discount || 0).toFixed(2)}</span>
+                  </div>
+                )}
                 {(selectedOrderDetails.serviceFee || 0) > 0 && (
                   <div className="flex justify-between text-zinc-400">
                     <span>Taxa de Serviço (10%):</span>

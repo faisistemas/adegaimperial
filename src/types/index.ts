@@ -106,6 +106,7 @@ export interface CartItem {
   discount: number;
   totalPrice: number;
   notes?: string;
+  comboSelection?: SmartComboSaleSelection;
 }
 
 export type SinglePaymentMethod = 'PIX' | 'TEF_CREDITO' | 'TEF_DEBITO' | 'DINHEIRO' | 'VOUCHER' | 'COMANDA';
@@ -1083,6 +1084,80 @@ export interface FilaEsperaItem {
   tempoAguardandoMinutos: number;
   observacao?: string;
   mesaSugeridaNumero?: number;
+}
+
+// ----------------------------------------------------
+// MÓDULO DE COMBOS INTELIGENTES
+// ----------------------------------------------------
+export type ComboAdjustmentRule =
+  | 'SEM_AJUSTE'
+  | 'DIFERENCA_PRODUTO'
+  | 'VALOR_ADICIONAL_FIXO';
+
+export type SmartComboItemType = 'OBRIGATORIO' | 'OPCIONAL';
+
+export interface SmartComboProductItem {
+  id: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  type: SmartComboItemType;
+  groupName?: string;
+  adjustmentRule?: ComboAdjustmentRule;
+  fixedAdditionalPrice?: number;
+}
+
+export interface SmartComboGroupOption {
+  id: string;
+  productId: string;
+  productName: string;
+  adjustmentRule: ComboAdjustmentRule;
+  fixedAdditionalPrice?: number;
+}
+
+export interface SmartComboChoiceGroup {
+  id: string;
+  name: string;
+  limitQty: number;
+  baseProductId?: string;
+  baseProductName?: string;
+  options: SmartComboGroupOption[];
+}
+
+export interface SmartCombo {
+  id: string;
+  category: string;
+  name: string;
+  description: string;
+  basePrice: number;
+  active: boolean;
+  items: SmartComboProductItem[];
+  choiceGroups: SmartComboChoiceGroup[];
+  image?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SmartComboChosenComponent {
+  productId: string;
+  productName: string;
+  quantityPerCombo: number;
+  unitPrice: number;
+  unitCost: number;
+  additionalPerUnit: number;
+  role: 'OBRIGATORIO' | 'GRUPO' | 'OPCIONAL' | 'EXTRA';
+  groupName?: string;
+}
+
+export interface SmartComboSaleSelection {
+  comboId: string;
+  comboName: string;
+  comboCategory: string;
+  basePrice: number;
+  adjustmentTotal: number;
+  extrasTotal: number;
+  totalCost: number;
+  chosenComponents: SmartComboChosenComponent[];
 }
 
 // ----------------------------------------------------

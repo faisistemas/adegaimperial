@@ -2,7 +2,7 @@ import React from 'react';
 import { 
   ShoppingCart, Droplets, LayoutGrid, FileText, 
   Bike, ReceiptText, BarChart3, Users, Building2,
-  Lock, Cpu, UtensilsCrossed, TrendingUp, QrCode, X, Printer, Truck, DollarSign, Settings
+  Lock, Cpu, UtensilsCrossed, TrendingUp, QrCode, X, Printer, Truck, DollarSign, Settings, Layers
 } from 'lucide-react';
 import { useAdega } from '../../context/AdegaContext';
 import { UserRole } from '../../types';
@@ -10,6 +10,7 @@ import { UserRole } from '../../types';
 export type NavTab = 
   | 'vendas'
   | 'pdv' 
+  | 'combos'
   | 'compras'
   | 'estoque' 
   | 'mesas' 
@@ -99,6 +100,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: ShoppingCart,
       allowedRoles: ['SUPER_ADMIN', 'STORE_MANAGER', 'CASHIER'],
       badge: 'Principal',
+    },
+    {
+      id: 'combos',
+      label: 'Combos',
+      description: 'Combos inteligentes, grupos e relatórios',
+      icon: Layers,
+      allowedRoles: ['SUPER_ADMIN', 'STORE_MANAGER', 'CASHIER'],
+      badge: 'Novo',
     },
     {
       id: 'compras',

@@ -683,6 +683,11 @@ export function generatePdvReceipt(
       const unitPriceFormatted = (item.unitPrice ?? 0).toFixed(2).replace('.', ',');
       lines.push(`    ${item.quantity} ${unit} X ${unitPriceFormatted}`);
     }
+    if (item.comboSelection) {
+      item.comboSelection.chosenComponents.forEach((c) => {
+        lines.push(`    - ${c.quantityPerCombo * (item.quantity ?? 1)}x ${c.productName.toUpperCase()}`);
+      });
+    }
   });
 
   lines.push(`QTD. TOTAL DE ITENS ${String(totalItemsCount).padStart(colWidth - 20, ' ')}`);
@@ -805,6 +810,18 @@ export function generatePdvReceipt(
                       <td></td>
                       <td colspan="3" style="font-size: 8.5px; color: #222; padding-left: 2px;">
                         &nbsp;&nbsp;${qty} ${unit} X ${(item.unitPrice ?? 0).toFixed(2).replace('.', ',')}
+                      </td>
+                    </tr>`
+                  : ''
+              }
+              ${
+                item.comboSelection
+                  ? `<tr>
+                      <td></td>
+                      <td colspan="3" style="font-size: 8px; color: #333; padding-left: 2px; line-height: 1.25;">
+                        ${item.comboSelection.chosenComponents
+                          .map((c) => `&nbsp;&nbsp;- ${c.quantityPerCombo * qty}x ${c.productName.toUpperCase()}`)
+                          .join('<br>')}
                       </td>
                     </tr>`
                   : ''

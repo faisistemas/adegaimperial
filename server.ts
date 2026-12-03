@@ -318,7 +318,30 @@ async function startServer() {
         }
       } else if (Array.isArray(order.items) && order.items.length > 0) {
         for (const item of order.items) {
-          if (item.product && item.product.id) {
+          if (item.comboSelection && Array.isArray(item.comboSelection.chosenComponents)) {
+            const comboQty = Math.max(1, Number(item.quantity) || 1);
+            for (const comp of item.comboSelection.chosenComponents) {
+              if (!comp?.productId) continue;
+              try {
+                const { data: existingComp } = await supabase
+                  .from('produtos')
+                  .select('stock_units')
+                  .eq('id', comp.productId)
+                  .maybeSingle();
+                if (!existingComp) continue;
+                const deduct = (Number(comp.quantityPerCombo) || 0) * comboQty;
+                const nextStock = Math.max(0, Number(existingComp.stock_units || 0) - deduct);
+                await supabase
+                  .from('produtos')
+                  .update({ stock_units: nextStock, updated_at: new Date().toISOString() })
+                  .eq('id', comp.productId);
+              } catch (errComp: any) {
+                console.warn('[Sync Combo Stock Warning]', errComp.message);
+              }
+            }
+            continue;
+          }
+          if (item.product && item.product.id && !String(item.product.id).startsWith('scombo-sale-')) {
             const p = item.product;
             try {
               const { data: existingProd } = await supabase

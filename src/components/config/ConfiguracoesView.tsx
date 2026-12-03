@@ -4,7 +4,7 @@ import {
   Shield, Save, CheckCircle2, Plus, Trash2, Wine,
   ShoppingCart, Truck, Droplets, LayoutGrid, FileText,
   UtensilsCrossed, Bike, ReceiptText, DollarSign, TrendingUp,
-  BarChart3, Printer, Cpu, KeyRound, Check, RotateCcw, Lock, Upload
+  BarChart3, Printer, Cpu, KeyRound, Check, RotateCcw, Lock, Upload, Layers
 } from 'lucide-react';
 import { useAdega, DEFAULT_MODULE_PERMISSIONS } from '../../context/AdegaContext';
 import { UserRole } from '../../types';
@@ -63,6 +63,14 @@ const SYSTEM_MODULES: ModuleDef[] = [
     description: 'PDV, Devoluções, CRM e Reservas',
     badge: 'Principal',
     icon: ShoppingCart,
+    defaultRoles: ['SUPER_ADMIN', 'STORE_MANAGER', 'CASHIER'],
+  },
+  {
+    id: 'combos',
+    label: 'Combos Inteligentes',
+    description: 'Cadastro de combos, grupos, adicionais e relatórios',
+    badge: 'Novo',
+    icon: Layers,
     defaultRoles: ['SUPER_ADMIN', 'STORE_MANAGER', 'CASHIER'],
   },
   {

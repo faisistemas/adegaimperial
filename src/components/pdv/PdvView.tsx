@@ -4,10 +4,10 @@ import {
   Scale, Printer, ArrowRight, ArrowLeft, Droplets, CheckCircle2,
   Sparkles, Tag, DollarSign, Wine, Beer, GlassWater,
   ArrowDownCircle, ArrowUpCircle, Lock, ShieldAlert, Cpu,
-  ChevronLeft, ChevronRight
+  ChevronLeft, ChevronRight, Layers
 } from 'lucide-react';
 import { useAdega } from '../../context/AdegaContext';
-import { CartItem, CartSaleMode, Product, Order, PaymentDetails } from '../../types';
+import { CartItem, CartSaleMode, Product, Order, PaymentDetails, SmartCombo } from '../../types';
 import {
   getStockBreakdown,
   canSellByUnit,
@@ -18,6 +18,11 @@ import {
   getMinWholesaleQty,
   resolvePackPricing,
 } from '../../utils/packaging';
+import {
+  calculateComboPricingAndCost,
+  computeMaxAssemblableCombos,
+  validateComboStock,
+} from '../../utils/smartCombos';
 import { ScaleModal } from './ScaleModal';
 import { CheckoutModal } from './CheckoutModal';
 import { ThermalReceiptModal } from './ThermalReceiptModal';
@@ -25,11 +30,13 @@ import { SangriaModal } from './SangriaModal';
 import { SuprimentoModal } from './SuprimentoModal';
 import { BlindCashCloseModal } from './BlindCashCloseModal';
 import { ManagerAuthModal } from './ManagerAuthModal';
+import { SmartComboSelectorModal } from './SmartComboSelectorModal';
 import { playScannerBeep, playSuccessBeep, playErrorBuzz } from '../../utils/peripheralUtils';
 
 export const PdvView: React.FC = () => {
   const { 
     products, 
+    smartCombos,
     categories: contextCategories,
     completeSale, 
     activeStore, 
@@ -52,6 +59,7 @@ export const PdvView: React.FC = () => {
   const [saleSelectorProduct, setSaleSelectorProduct] = useState<Product | null>(null);
   const [selectorMode, setSelectorMode] = useState<CartSaleMode>('UNIDADE');
   const [selectorQty, setSelectorQty] = useState<number>(1);
+  const [selectedSmartCombo, setSelectedSmartCombo] = useState<SmartCombo | null>(null);
 
   // Modals state
   const [scaleModalOpen, setScaleModalOpen] = useState(false);
@@ -188,19 +196,108 @@ export const PdvView: React.FC = () => {
     return matchesCategory && matchesSearch;
   });
 
+  const filteredSmartCombos = (smartCombos || []).filter((combo) => {
+    if (!combo.active) return false;
+    const matchesCat =
+      selectedCategory === 'all' ||
+      selectedCategory.toLowerCase() === 'combos' ||
+      combo.category.toLowerCase().includes(selectedCategory.toLowerCase());
+    const matchesSearch =
+      !searchQuery.trim() ||
+      combo.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      combo.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      combo.category.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchesCat && matchesSearch;
+  });
+
   const showStockAlert = (msg: string) => {
     setStockAlert(msg);
     setTimeout(() => setStockAlert(null), 3500);
   };
 
-  const getCartUnitsUsedForProduct = (productId: string, items: CartItem[]) => {
-    return items.reduce((sum, it) => {
-      if (it.product.id !== productId || it.isDose || it.weightKg) return sum;
+  const getCartReservedUnitsMap = (items: CartItem[]): Map<string, number> => {
+    const map = new Map<string, number>();
+    items.forEach((it) => {
+      if (it.comboSelection) {
+        const comboQty = Math.max(1, Number(it.quantity) || 1);
+        it.comboSelection.chosenComponents.forEach((comp) => {
+          const used = (Number(comp.quantityPerCombo) || 0) * comboQty;
+          if (used > 0) map.set(comp.productId, (map.get(comp.productId) || 0) + used);
+        });
+        return;
+      }
+      if (it.isDose || it.weightKg) return;
       const factor = it.saleMode === 'FARDO' || it.saleMode === 'ATACADO' || it.isWholesale
         ? Math.max(1, Number(it.unitsPerPack) || 1)
         : 1;
-      return sum + it.quantity * factor;
-    }, 0);
+      map.set(it.product.id, (map.get(it.product.id) || 0) + it.quantity * factor);
+    });
+    return map;
+  };
+
+  const getCartUnitsUsedForProduct = (productId: string, items: CartItem[]) => {
+    return getCartReservedUnitsMap(items).get(productId) || 0;
+  };
+
+  const handleConfirmSmartCombo = ({
+    combo,
+    quantity,
+    pricing,
+  }: {
+    combo: SmartCombo;
+    quantity: number;
+    pricing: ReturnType<typeof calculateComboPricingAndCost>;
+  }) => {
+    playSuccessBeep();
+    const firstProdImg =
+      products.find((p) => p.id === pricing.chosenComponents[0]?.productId)?.image ||
+      'https://images.unsplash.com/photo-1514362545857-3bc16c4c7d1b?w=500&auto=format&fit=crop&q=80';
+
+    const virtualComboProduct: Product = {
+      id: `scombo-sale-${combo.id}-${Date.now()}`,
+      name: combo.name,
+      barcode: combo.id,
+      category: 'combos',
+      subcategory: combo.category,
+      price: pricing.finalUnitPrice,
+      costPrice: pricing.totalCost,
+      image: firstProdImg,
+      tipoProduto: 'COMBO',
+      tipoEmbalagem: 'COMBO',
+      isFractionable: false,
+      stockUnits: 0, // O combo não possui estoque próprio
+      minStockAlert: 0,
+      ncm: '2208.90.00',
+      cfop: '5.405',
+      cstIcms: '500',
+    };
+
+    const summaryNotes = pricing.chosenComponents
+      .map((c) => `${c.quantityPerCombo}x ${c.productName}${c.role === 'EXTRA' ? ' (Extra)' : ''}`)
+      .join(' + ');
+
+    setCartItems((prev) => [
+      ...prev,
+      {
+        product: virtualComboProduct,
+        quantity,
+        isDose: false,
+        unitPrice: pricing.finalUnitPrice,
+        discount: 0,
+        totalPrice: Number((pricing.finalUnitPrice * quantity).toFixed(2)),
+        notes: summaryNotes,
+        comboSelection: {
+          comboId: combo.id,
+          comboName: combo.name,
+          comboCategory: combo.category,
+          basePrice: pricing.basePrice,
+          adjustmentTotal: pricing.adjustmentTotal,
+          extrasTotal: pricing.extrasTotal,
+          totalCost: pricing.totalCost,
+          chosenComponents: pricing.chosenComponents,
+        },
+      },
+    ]);
   };
 
   // Toggle between Retail (Varejo) and Wholesale (Atacado) updating eligible items already in cart
@@ -410,19 +507,31 @@ export const PdvView: React.FC = () => {
         return prev.filter((_, i) => i !== index);
       }
 
-      if (!targetItem.isDose && !targetItem.weightKg && delta > 0) {
+      if (targetItem.comboSelection && delta > 0) {
+        const otherItems = prev.filter((_, i) => i !== index);
+        const reserved = getCartReservedUnitsMap(otherItems);
+        const validation = validateComboStock(
+          newQty,
+          targetItem.comboSelection.chosenComponents,
+          products,
+          reserved
+        );
+        if (!validation.valid) {
+          playErrorBuzz();
+          const missingText = validation.missing.map((m) => `${m.productName} (disp: ${m.available})`).join(', ');
+          showStockAlert(`${validation.message} Faltam: ${missingText}`);
+          return prev;
+        }
+      } else if (!targetItem.isDose && !targetItem.weightKg && delta > 0) {
         const factor =
           targetItem.saleMode === 'FARDO' || targetItem.saleMode === 'ATACADO' || targetItem.isWholesale
             ? Math.max(1, Number(targetItem.unitsPerPack) || 1)
             : 1;
         const availableUnits = Math.max(0, Number(targetItem.product.stockUnits) || 0);
-        const otherCartUnits = prev.reduce((sum, it, i) => {
-          if (i === index || it.product.id !== targetItem.product.id || it.isDose || it.weightKg) return sum;
-          const f = it.saleMode === 'FARDO' || it.saleMode === 'ATACADO' || it.isWholesale
-            ? Math.max(1, Number(it.unitsPerPack) || 1)
-            : 1;
-          return sum + it.quantity * f;
-        }, 0);
+        const otherCartUnits = getCartUnitsUsedForProduct(
+          targetItem.product.id,
+          prev.filter((_, i) => i !== index)
+        );
 
         if (availableUnits > 0 && otherCartUnits + newQty * factor > availableUnits) {
           playErrorBuzz();
@@ -753,6 +862,65 @@ export const PdvView: React.FC = () => {
 
         {/* Product Touch Grid */}
         <div className="flex-1 min-h-0 p-2.5 sm:p-4 pb-28 sm:pb-32 lg:pb-4 overflow-y-auto overscroll-contain grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-3 content-start">
+          {/* Cards de Combos Inteligentes Ativos */}
+          {filteredSmartCombos.map((combo) => {
+            const maxCombos = computeMaxAssemblableCombos(combo, products);
+            return (
+              <div
+                key={combo.id}
+                onClick={() => setSelectedSmartCombo(combo)}
+                className="bg-gradient-to-b from-purple-950/35 to-zinc-900 border border-purple-500/40 hover:border-amber-400/70 rounded-2xl p-3 flex flex-col justify-between transition-all cursor-pointer group shadow-sm hover:shadow-lg"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-1.5 mb-2">
+                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-purple-500/25 text-purple-200 border border-purple-500/40 truncate">
+                      {combo.category}
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border shrink-0 ${
+                        maxCombos > 0
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                      }`}
+                    >
+                      {maxCombos > 0 ? `${maxCombos} disp.` : 'Falta item'}
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-zinc-950/80 border border-zinc-800/80 mb-2">
+                    <div className="flex items-center gap-1.5 text-amber-300 mb-1">
+                      <Layers className="w-4 h-4 shrink-0" />
+                      <h3 className="font-bold text-xs text-zinc-100 line-clamp-2 leading-tight">{combo.name}</h3>
+                    </div>
+                    {combo.description && (
+                      <p className="text-[10px] text-zinc-400 line-clamp-3 leading-snug">{combo.description}</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="pt-2.5 border-t border-zinc-800/80 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] text-purple-300 block">Combo Promocional:</span>
+                    <span className="text-sm font-bold font-mono text-emerald-400">
+                      R$ {(combo.basePrice || 0).toFixed(2)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedSmartCombo(combo);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Montar</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
           {(filteredProducts || []).map((product) => {
             const openBottlePercent = product.isFractionable && product.bottleVolumeMl 
               ? Math.round(((product.openBottleVolumeMl || 0) / product.bottleVolumeMl) * 100)
@@ -1040,6 +1208,13 @@ export const PdvView: React.FC = () => {
                       <span className="text-cyan-400 font-medium font-mono">
                         {(item.weightKg ?? 0).toFixed(3)}kg (Balança)
                       </span>
+                    ) : item.comboSelection ? (
+                      <span className="text-purple-300 font-semibold flex items-center gap-1">
+                        <Layers className="w-3 h-3" />
+                        Combo (Base R$ {item.comboSelection.basePrice.toFixed(2)}
+                        {item.comboSelection.adjustmentTotal > 0 ? ` + Adic R$ ${item.comboSelection.adjustmentTotal.toFixed(2)}` : ''}
+                        {item.comboSelection.extrasTotal > 0 ? ` + Extras R$ ${item.comboSelection.extrasTotal.toFixed(2)}` : ''})
+                      </span>
                     ) : item.saleMode === 'ATACADO' || item.isWholesale ? (
                       <span className="text-cyan-400 font-semibold">
                         Atacado{item.unitsPerPack && item.unitsPerPack > 1 ? ` (${getPackLabel(item.product)} ${item.unitsPerPack} un → ${item.quantity * item.unitsPerPack} un)` : ''}
@@ -1055,6 +1230,15 @@ export const PdvView: React.FC = () => {
                       x R$ {(item.unitPrice ?? 0).toFixed(2)}
                     </span>
                   </div>
+                  {item.comboSelection && (
+                    <div className="text-[10px] text-zinc-400 mt-1 leading-tight">
+                      {item.comboSelection.chosenComponents.map((c, idx) => (
+                        <span key={idx} className="inline-block mr-2">
+                          • {c.quantityPerCombo * item.quantity}x {c.productName}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Quantity Controls */}
@@ -1391,6 +1575,15 @@ export const PdvView: React.FC = () => {
         onClose={() => setReceiptModalOpen(false)}
         order={lastCompletedOrder}
         store={activeStore}
+      />
+
+      <SmartComboSelectorModal
+        isOpen={Boolean(selectedSmartCombo)}
+        onClose={() => setSelectedSmartCombo(null)}
+        combo={selectedSmartCombo}
+        products={products}
+        alreadyReservedUnits={getCartReservedUnitsMap(cartItems)}
+        onConfirmAddCombo={handleConfirmSmartCombo}
       />
 
       {/* Cash Movement Modals */}
