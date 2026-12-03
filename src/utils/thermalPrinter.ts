@@ -541,6 +541,24 @@ export function getStoreCode(store?: Partial<Store> | null): string {
   return (numeric || '001').padStart(4, '0');
 }
 
+export function formatStoreAddress(store?: Partial<Store> | null): string {
+  const addr = (store?.address || '').trim();
+  const city = (store?.city || '').trim();
+  const state = (store?.state || '').trim();
+
+  if (!addr && !city && !state) return '';
+  if (!addr) return [city, state].filter(Boolean).join('-');
+
+  const upperAddr = addr.toUpperCase();
+  const parts: string[] = [addr];
+  if (city && !upperAddr.includes(city.toUpperCase())) {
+    parts.push(state && !upperAddr.includes(state.toUpperCase()) ? `${city}-${state}` : city);
+  } else if (state && !upperAddr.includes(state.toUpperCase())) {
+    parts.push(state);
+  }
+  return parts.join(', ');
+}
+
 function getProductBarcode(product?: { barcode?: string; id?: string }, index: number = 0): string {
   if (product?.barcode && product.barcode.trim().length >= 8) {
     return product.barcode.trim().slice(0, 14);
@@ -587,6 +605,8 @@ export function generatePdvReceipt(
   const line = '-'.repeat(colWidth);
   const storeCode = getStoreCode(store);
   const resolvedLogo = logoUrl || '/logo.jpg';
+  const formattedAddress = formatStoreAddress(store);
+  const cleanStoreCnpj = (store.cnpj || '').trim();
 
   const items = order.items || [];
   const totalItemsCount = items.reduce((sum, item) => sum + (item.quantity ?? 1), 0);
@@ -625,8 +645,10 @@ export function generatePdvReceipt(
   const lines: string[] = [];
   lines.push(`         [ LOGOMARCA: ${store.name.toUpperCase()} ]`);
   lines.push(`${store.name.toUpperCase()} - #${storeCode}`);
-  lines.push(`CNPJ-${store.cnpj}  ${dateStr}`);
-  lines.push(`${store.address.toUpperCase()}${store.city ? `, ${store.city.toUpperCase()}-${store.state.toUpperCase()}` : ''}`);
+  lines.push(cleanStoreCnpj ? `CNPJ-${cleanStoreCnpj}  ${dateStr}` : `DATA: ${dateStr}`);
+  if (formattedAddress) {
+    lines.push(formattedAddress.toUpperCase());
+  }
   lines.push(`DANFE NFC-e Documento Auxiliar`);
   lines.push(`da Nota Fiscal de Consumidor Eletronica`);
   lines.push(widthMm === 80 ? `ITEM CODIGO            DESCRICAO                TOT. ITEM(R$)` : `ITEM CODIGO        DESC   TOT(R$)`);
@@ -722,11 +744,15 @@ export function generatePdvReceipt(
       ${store.name.toUpperCase()} - #${storeCode}
     </div>
     <div class="center" style="font-size: 10px; margin-top: 1px;">
-      CNPJ-${store.cnpj}&nbsp;&nbsp;${dateStr}
+      ${cleanStoreCnpj ? `CNPJ-${cleanStoreCnpj}&nbsp;&nbsp;` : ''}${dateStr}
     </div>
-    <div class="center" style="font-size: 9px; margin-top: 1px; text-transform: uppercase;">
-      ${store.address}${store.city ? `, ${store.city}-${store.state}` : ''}
-    </div>
+    ${
+      formattedAddress
+        ? `<div class="center" style="font-size: 9px; margin-top: 1px; text-transform: uppercase;">
+      ${formattedAddress}
+    </div>`
+        : ''
+    }
     <div class="center bold" style="font-size: 10px; margin-top: 4px;">
       DANFE NFC-e Documento Auxiliar
     </div>

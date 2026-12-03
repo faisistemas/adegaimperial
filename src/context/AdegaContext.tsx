@@ -463,14 +463,30 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
   const buildStoreFromSavedDados = (base: Store, raw: any): Store => {
     if (!raw || typeof raw !== 'object') return base;
+    const legacyMocks = new Set([
+      '12.345.678/0001-90',
+      '(11) 3088-9900',
+      '(11) 98765-4321',
+      'Alameda Lorena, 1420 - Jardins',
+      'Av. Paulista, 1500 - Bela Vista, São Paulo - SP',
+    ]);
+    const cleanVal = (v: any, fallback: string) => {
+      if (typeof v !== 'string') return fallback;
+      const trimmed = v.trim();
+      if (!trimmed || legacyMocks.has(trimmed)) return '';
+      return trimmed;
+    };
+    const nextAddress = cleanVal(raw.endereco ?? raw.address, base.address);
+    const hasExplicitCity = typeof raw.cidade === 'string' || typeof raw.city === 'string';
+    const hasExplicitState = typeof raw.estado === 'string' || typeof raw.state === 'string';
     return {
       ...base,
-      name: typeof raw.nome === 'string' && raw.nome.trim() ? raw.nome.trim() : (typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : base.name),
-      cnpj: typeof raw.cnpj === 'string' && raw.cnpj.trim() ? raw.cnpj.trim() : base.cnpj,
-      phone: typeof raw.telefone === 'string' && raw.telefone.trim() ? raw.telefone.trim() : (typeof raw.phone === 'string' && raw.phone.trim() ? raw.phone.trim() : base.phone),
-      address: typeof raw.endereco === 'string' && raw.endereco.trim() ? raw.endereco.trim() : (typeof raw.address === 'string' && raw.address.trim() ? raw.address.trim() : base.address),
-      city: typeof raw.city === 'string' ? raw.city : base.city,
-      state: typeof raw.state === 'string' ? raw.state : base.state,
+      name: cleanVal(raw.nome ?? raw.name, base.name) || base.name,
+      cnpj: cleanVal(raw.cnpj, base.cnpj),
+      phone: cleanVal(raw.telefone ?? raw.phone, base.phone),
+      address: nextAddress,
+      city: hasExplicitCity ? String(raw.cidade ?? raw.city ?? '').trim() : (nextAddress ? '' : base.city),
+      state: hasExplicitState ? String(raw.estado ?? raw.state ?? '').trim().toUpperCase() : (nextAddress ? '' : base.state),
     };
   };
 
@@ -938,8 +954,40 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           const { data: storeRow, error: storeErr } = await sb.from('pedidos').select('items').eq('id', 'SYS_CONFIG_STORE').maybeSingle();
           if (!storeErr && storeRow && storeRow.items && typeof storeRow.items === 'object') {
             const cloudStore = storeRow.items as Partial<Store>;
-            setActiveStore((prev) => buildStoreFromSavedDados(prev, cloudStore));
-            setStores((prev) => prev.map((s) => (s.id === (cloudStore.id || activeStore.id) ? buildStoreFromSavedDados(s, cloudStore) : s)));
+            const nextStore = buildStoreFromSavedDados(activeStore, cloudStore);
+            setActiveStore(nextStore);
+            setStores((prev) => prev.map((s) => (s.id === (cloudStore.id || nextStore.id) ? nextStore : s)));
+            if (typeof window !== 'undefined') {
+              try {
+                const prevDados = JSON.parse(localStorage.getItem('adegaswg_configuracoes_dados') || '{}');
+                localStorage.setItem(
+                  'adegaswg_configuracoes_dados',
+                  JSON.stringify({
+                    ...prevDados,
+                    nome: nextStore.name,
+                    cnpj: nextStore.cnpj,
+                    telefone: nextStore.phone,
+                    endereco: nextStore.address,
+                    cidade: nextStore.city,
+                    estado: nextStore.state,
+                  })
+                );
+              } catch {}
+            }
+          } else if (typeof window !== 'undefined') {
+            // Se o usuário já cadastrou endereço/CNPJ localmente antes, sobe automaticamente para o Supabase
+            try {
+              const savedLocal = localStorage.getItem('adegaswg_configuracoes_dados') || localStorage.getItem('adega_imperial_configuracoes_dados');
+              if (savedLocal) {
+                const parsedLocal = JSON.parse(savedLocal);
+                const resolvedLocal = buildStoreFromSavedDados(INITIAL_STORES[0], parsedLocal);
+                if (resolvedLocal.address || resolvedLocal.cnpj || resolvedLocal.phone) {
+                  setActiveStore(resolvedLocal);
+                  setStores((prev) => prev.map((s) => (s.id === resolvedLocal.id ? resolvedLocal : s)));
+                  syncSystemConfigToSupabase('SYS_CONFIG_STORE', resolvedLocal);
+                }
+              }
+            } catch {}
           }
         }
       } catch (e) {}

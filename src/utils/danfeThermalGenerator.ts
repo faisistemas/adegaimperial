@@ -1,6 +1,6 @@
 import { DocumentoFiscalCompleto, DocumentoFiscalItem, RegraValidacaoAntiRejeicao } from '../types/fiscalTypes';
 import { Store, Order } from '../types';
-import { getStoreCode, parseOrderDateTime } from './thermalPrinter';
+import { getStoreCode, parseOrderDateTime, formatStoreAddress } from './thermalPrinter';
 
 /**
  * Validador Tributário Automático Pré-Emissão (Anti-Rejeição Zero Rejeição)
@@ -116,12 +116,16 @@ export function generateDanfeThermalText(
 
   const storeCode = getStoreCode(store);
   const { dateStr: issueDate, timeStr: issueTime } = parseOrderDateTime(doc.dataEmissao);
+  const formattedAddress = formatStoreAddress(store);
+  const cleanStoreCnpj = (store.cnpj || '').trim();
 
   // Cabeçalho com Logomarca e dados da empresa
   lines.push(`         [ LOGOMARCA: ${store.name.toUpperCase()} ]`);
   lines.push(`${store.name.toUpperCase()} - #${storeCode}`);
-  lines.push(`CNPJ-${store.cnpj}  ${issueDate}`);
-  lines.push(`${store.address.toUpperCase()}${store.city ? `, ${store.city.toUpperCase()}-${store.state.toUpperCase()}` : ''}`);
+  lines.push(cleanStoreCnpj ? `CNPJ-${cleanStoreCnpj}  ${issueDate}` : `DATA: ${issueDate}`);
+  if (formattedAddress) {
+    lines.push(formattedAddress.toUpperCase());
+  }
   lines.push(`DANFE NFC-e Documento Auxiliar`);
   lines.push(`da Nota Fiscal de Consumidor Eletronica`);
 

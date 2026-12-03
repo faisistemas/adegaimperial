@@ -15,8 +15,23 @@ interface DadosAdeGaswg {
   telefone: string;
   horarioFuncionamento: string;
   endereco: string;
+  cidade?: string;
+  estado?: string;
   logoUrl?: string;
 }
+
+const LEGACY_MOCK_VALUES = new Set([
+  '12.345.678/0001-90',
+  '(11) 98765-4321',
+  '(11) 3088-9900',
+  'Av. Paulista, 1500 - Bela Vista, São Paulo - SP',
+  'Alameda Lorena, 1420 - Jardins',
+]);
+
+const sanitizeConfigValue = (val?: string) => {
+  const trimmed = (val || '').trim();
+  return LEGACY_MOCK_VALUES.has(trimmed) ? '' : trimmed;
+};
 
 interface HorarioDia {
   dia: string;
@@ -290,26 +305,57 @@ export const ConfiguracoesView: React.FC = () => {
 
   // 1. Dados Gerais da AdeGaswg
   const [dados, setDados] = useState<DadosAdeGaswg>(() => {
-    let base = {
-      nome: activeStore?.name || 'AdeGaswg LTDA',
-      cnpj: activeStore?.cnpj || '12.345.678/0001-90',
-      telefone: activeStore?.phone || '(11) 98765-4321',
+    let base: DadosAdeGaswg = {
+      nome: activeStore?.name || 'AdeGaswg',
+      cnpj: sanitizeConfigValue(activeStore?.cnpj),
+      telefone: sanitizeConfigValue(activeStore?.phone),
       horarioFuncionamento: 'Seg a Dom: 10:00 - 02:00',
-      endereco: activeStore?.address
-        ? `${activeStore.address}${activeStore.city ? `, ${activeStore.city}` : ''}${activeStore.state ? ` - ${activeStore.state}` : ''}`
-        : 'Av. Paulista, 1500 - Bela Vista, São Paulo - SP',
+      endereco: sanitizeConfigValue(activeStore?.address),
+      cidade: activeStore?.city || '',
+      estado: activeStore?.state || '',
       logoUrl: systemLogo || '/logo.jpg',
     };
     try {
       const saved = localStorage.getItem(`${STORAGE_KEY}_dados`) || localStorage.getItem(`adega_imperial_configuracoes_dados`);
       if (saved) {
-        base = { ...base, ...JSON.parse(saved) };
+        const parsed = JSON.parse(saved);
+        base = {
+          ...base,
+          ...parsed,
+          cnpj: sanitizeConfigValue(parsed.cnpj ?? base.cnpj),
+          telefone: sanitizeConfigValue(parsed.telefone ?? base.telefone),
+          endereco: sanitizeConfigValue(parsed.endereco ?? base.endereco),
+        };
       }
     } catch (e) {
       // fallback
     }
     return base;
   });
+
+  // Sincroniza dados da loja caso atualize do Supabase
+  useEffect(() => {
+    if (!activeStore) return;
+    setDados((prev) => {
+      const nextEndereco = sanitizeConfigValue(activeStore.address);
+      const nextCnpj = sanitizeConfigValue(activeStore.cnpj);
+      const nextTel = sanitizeConfigValue(activeStore.phone);
+      const shouldSync =
+        (!prev.endereco && nextEndereco) ||
+        (!prev.cnpj && nextCnpj) ||
+        (!prev.telefone && nextTel);
+      if (!shouldSync) return prev;
+      return {
+        ...prev,
+        nome: activeStore.name || prev.nome,
+        cnpj: prev.cnpj || nextCnpj,
+        telefone: prev.telefone || nextTel,
+        endereco: prev.endereco || nextEndereco,
+        cidade: prev.cidade || activeStore.city || '',
+        estado: prev.estado || activeStore.state || '',
+      };
+    });
+  }, [activeStore]);
 
   // Sincroniza logo caso mude externamente
   useEffect(() => {
@@ -430,9 +476,11 @@ export const ConfiguracoesView: React.FC = () => {
       localStorage.setItem(`${STORAGE_KEY}_feriados`, JSON.stringify(feriados));
       updateStoreConfig({
         name: dados.nome.trim() || activeStore.name,
-        cnpj: dados.cnpj.trim() || activeStore.cnpj,
-        phone: dados.telefone.trim() || activeStore.phone,
-        address: dados.endereco.trim() || activeStore.address,
+        cnpj: dados.cnpj.trim(),
+        phone: dados.telefone.trim(),
+        address: dados.endereco.trim(),
+        city: (dados.cidade || '').trim(),
+        state: (dados.estado || '').trim().toUpperCase(),
       });
       if (dados.logoUrl) {
         updateSystemLogo(dados.logoUrl);
@@ -616,18 +664,45 @@ export const ConfiguracoesView: React.FC = () => {
               </div>
             </div>
 
-            {/* Linha 3: Endereço (Full width) */}
-            <div>
-              <label className="text-xs text-zinc-400 block mb-1.5 font-medium">
-                Endereço Completo
-              </label>
-              <input
-                type="text"
-                value={dados.endereco}
-                onChange={(e) => setDados({ ...dados, endereco: e.target.value })}
-                placeholder="Rua, número, bairro, cidade e CEP"
-                className="w-full bg-zinc-950 border border-zinc-800/90 rounded-lg px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-colors"
-              />
+            {/* Linha 3: Endereço, Cidade e UF */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <div className="md:col-span-7">
+                <label className="text-xs text-zinc-400 block mb-1.5 font-medium">
+                  Endereço Completo (Rua, Número, Bairro)
+                </label>
+                <input
+                  type="text"
+                  value={dados.endereco}
+                  onChange={(e) => setDados({ ...dados, endereco: e.target.value })}
+                  placeholder="Ex: Rua Exemplo, 123 - Centro"
+                  className="w-full bg-zinc-950 border border-zinc-800/90 rounded-lg px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-colors"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className="text-xs text-zinc-400 block mb-1.5 font-medium">
+                  Cidade
+                </label>
+                <input
+                  type="text"
+                  value={dados.cidade || ''}
+                  onChange={(e) => setDados({ ...dados, cidade: e.target.value })}
+                  placeholder="Sua Cidade"
+                  className="w-full bg-zinc-950 border border-zinc-800/90 rounded-lg px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-colors"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="text-xs text-zinc-400 block mb-1.5 font-medium">
+                  UF
+                </label>
+                <input
+                  type="text"
+                  maxLength={2}
+                  value={dados.estado || ''}
+                  onChange={(e) => setDados({ ...dados, estado: e.target.value.toUpperCase() })}
+                  placeholder="UF"
+                  className="w-full bg-zinc-950 border border-zinc-800/90 rounded-lg px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-colors uppercase font-mono"
+                />
+              </div>
             </div>
 
             {/* Linha 4: Logomarca da Adega */}

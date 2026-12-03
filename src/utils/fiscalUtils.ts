@@ -46,10 +46,15 @@ export function generateSpedFiscalText(store: Store, orders: Order[], products: 
   const cnpjClean = store.cnpj.replace(/\D/g, '');
   const lines: string[] = [];
 
+  const storeUf = (store.state || 'SP').toUpperCase();
+  const storeAddressUpper = (store.address || '').toUpperCase();
+  const storeCityUpper = (store.city || '').toUpperCase();
+  const storePhoneDigits = (store.phone || '').replace(/\D/g, '');
+
   // Bloco 0: Abertura e Identificação
-  lines.push(`|0000|015|0|01092026|30092026|${store.name.toUpperCase()}|${cnpjClean}|SP|${store.ie.replace(/\D/g, '')}|3550308|||A|1|`);
+  lines.push(`|0000|015|0|01092026|30092026|${store.name.toUpperCase()}|${cnpjClean}|${storeUf}|${store.ie.replace(/\D/g, '')}|3550308|||A|1|`);
   lines.push('|0001|0|');
-  lines.push('|0005|ADEGASWG BEBIDAS LTDA|01415000|ALAMEDA LORENA|1420||JARDINS|1130889900||contato@adegaswg.com.br|');
+  lines.push(`|0005|${store.name.toUpperCase()}||${storeAddressUpper}||${storeCityUpper}|${storePhoneDigits}||contato@adegaswg.com.br|`);
   lines.push('|0100|MARCOS VINICIUS CONTABILIDADE|12345678000199|123456|1199998888|fiscal@contabilidade.com.br|3550308|');
 
   // Cadastro de Participantes / Clientes (0150)
@@ -121,14 +126,17 @@ export function generateSintegraText(store: Store, orders: Order[]): string {
   const cnpjClean = store.cnpj.replace(/\D/g, '').padEnd(14, ' ');
   const ieClean = store.ie.replace(/\D/g, '').padEnd(14, ' ');
   const storeName = store.name.padEnd(35, ' ').substring(0, 35);
-  const city = store.city.padEnd(30, ' ').substring(0, 30);
+  const city = (store.city || '').padEnd(30, ' ').substring(0, 30);
+  const uf = (store.state || 'SP').toUpperCase().substring(0, 2).padEnd(2, ' ');
+  const addrPadded = (store.address || '').toUpperCase().padEnd(34, ' ').substring(0, 34);
+  const phonePadded = (store.phone || '').replace(/\D/g, '').padEnd(10, '0').substring(0, 10);
   const lines: string[] = [];
 
   // Registro 10: Mestre do Estabelecimento
-  lines.push(`10${cnpjClean}${ieClean}${storeName}${city}SP11308899002026090120260930331`);
+  lines.push(`10${cnpjClean}${ieClean}${storeName}${city}${uf}${phonePadded}2026090120260930331`);
 
   // Registro 11: Dados complementares
-  lines.push(`11ALAMEDA LORENA                                 01420JARDINS             01415000CARLOS ALBUQUERQUE            1130889900`);
+  lines.push(`11${addrPadded}00000${city.substring(0, 15)}00000000${storeName.substring(0, 28)}${phonePadded}`);
 
   // Registro 60M / 60A: Resumo Diário ECF / NFC-e
   orders.forEach((order, idx) => {

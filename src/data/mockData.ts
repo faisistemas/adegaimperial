@@ -15,12 +15,12 @@ export const INITIAL_STORES: Store[] = [
   {
     id: 'store-1',
     name: 'AdeGaswg',
-    cnpj: '12.345.678/0001-90',
-    ie: '109.876.543.210',
-    address: 'Alameda Lorena, 1420 - Jardins',
-    city: 'São Paulo',
-    state: 'SP',
-    phone: '(11) 3088-9900',
+    cnpj: '',
+    ie: '',
+    address: '',
+    city: '',
+    state: '',
+    phone: '',
     isHeadquarter: true,
   },
 ];

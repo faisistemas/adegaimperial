@@ -8,6 +8,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { DocumentoFiscalCompleto } from '../../types/fiscalTypes';
 import { Store } from '../../types';
 import { generateDanfeThermalText } from '../../utils/danfeThermalGenerator';
+import { formatStoreAddress } from '../../utils/thermalPrinter';
 
 interface DanfeNfceModalProps {
   doc: DocumentoFiscalCompleto;
@@ -126,8 +127,16 @@ export const DanfeNfceModal: React.FC<DanfeNfceModalProps> = ({ doc, store, onCl
               {/* Paper Top Cut Graphic */}
               <div className="border-b-2 border-dashed border-zinc-400 pb-3 mb-3 text-center space-y-1">
                 <p className="font-extrabold text-xs tracking-wider">{store.name.toUpperCase()}</p>
-                <p className="text-[10px] text-zinc-700">CNPJ: {store.cnpj} - IE: {store.ie}</p>
-                <p className="text-[10px] text-zinc-600">{store.address}, {store.city}-{store.state}</p>
+                {(store.cnpj || store.ie) && (
+                  <p className="text-[10px] text-zinc-700">
+                    {store.cnpj ? `CNPJ: ${store.cnpj}` : ''}
+                    {store.cnpj && store.ie ? ' - ' : ''}
+                    {store.ie ? `IE: ${store.ie}` : ''}
+                  </p>
+                )}
+                {formatStoreAddress(store) && (
+                  <p className="text-[10px] text-zinc-600">{formatStoreAddress(store)}</p>
+                )}
               </div>
 
               {/* Contingency Banner if applicable */}
@@ -219,7 +228,7 @@ export const DanfeNfceModal: React.FC<DanfeNfceModalProps> = ({ doc, store, onCl
 
               {/* Paper Bottom Cut Graphic */}
               <div className="border-t-2 border-dashed border-zinc-400 mt-4 pt-2 text-center text-[8px] text-zinc-600">
-                ADEGASWG - SISTEMA EMISSOR NFC-e 4.00
+                {store.name.toUpperCase()} - SISTEMA EMISSOR NFC-e 4.00
               </div>
             </div>
           </div>

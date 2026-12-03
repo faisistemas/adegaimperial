@@ -583,8 +583,7 @@ export const PeripheralConfigView: React.FC = () => {
                   {printerReceiptPreview || `
 ================================================
 ${activeStore.name.toUpperCase()}
-CNPJ: ${activeStore.cnpj}
-TERMINAL: Caixa 01 - IMPRESSORA PRONTA
+${activeStore.cnpj ? `CNPJ: ${activeStore.cnpj}\n` : ''}${activeStore.address ? `${activeStore.address.toUpperCase()}${activeStore.city ? `, ${activeStore.city.toUpperCase()}` : ''}${activeStore.state ? `-${activeStore.state.toUpperCase()}` : ''}\n` : ''}TERMINAL: Caixa 01 - IMPRESSORA PRONTA
 DATA/HORA: ${new Date().toLocaleDateString('pt-BR')} ${new Date().toLocaleTimeString('pt-BR')}
 ================================================
 >>> TESTE DE COMUNICAÇÃO ESC/POS <<<

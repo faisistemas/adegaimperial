@@ -3,7 +3,7 @@ import { Printer, X, Download, CheckCircle2, Usb, Scissors } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react';
 import { Order, Store } from '../../types';
 import { useAdega } from '../../context/AdegaContext';
-import { printThermalViaBrowser, sendEscPosToSerial, generatePdvReceipt, checkWebSerialSupport, parseOrderDateTime, getStoreCode } from '../../utils/thermalPrinter';
+import { printThermalViaBrowser, sendEscPosToSerial, generatePdvReceipt, checkWebSerialSupport, parseOrderDateTime, getStoreCode, formatStoreAddress } from '../../utils/thermalPrinter';
 import { playSuccessBeep, playCashDrawerSound } from '../../utils/peripheralUtils';
 
 interface ThermalReceiptModalProps {
@@ -22,6 +22,8 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ isOpen
   const isWebSerialAvailable = checkWebSerialSupport();
   const receiptData = generatePdvReceipt(order, store, 80, systemLogo || '/logo.jpg');
   const storeCode = getStoreCode(store);
+  const formattedAddress = formatStoreAddress(store);
+  const cleanStoreCnpj = (store.cnpj || '').trim();
 
   const items = order.items || [];
   const totalItemsCount = items.reduce((sum, it) => sum + (it.quantity ?? 1), 0);
@@ -119,8 +121,12 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ isOpen
             {/* Cabeçalho do Estabelecimento */}
             <div className="text-center pb-2 leading-tight">
               <h2 className="font-bold text-[11px] tracking-wide uppercase">{store.name} - #{storeCode}</h2>
-              <p className="text-[9.5px] mt-0.5">CNPJ-{store.cnpj} &nbsp;&nbsp; {dateStr}</p>
-              <p className="text-[8.5px] uppercase mt-0.5">{store.address}{store.city ? `, ${store.city}-${store.state}` : ''}</p>
+              <p className="text-[9.5px] mt-0.5">
+                {cleanStoreCnpj ? <>CNPJ-{cleanStoreCnpj} &nbsp;&nbsp; </> : null}{dateStr}
+              </p>
+              {formattedAddress && (
+                <p className="text-[8.5px] uppercase mt-0.5">{formattedAddress}</p>
+              )}
               <p className="font-bold text-[9.5px] uppercase mt-1">DANFE NFC-e Documento Auxiliar</p>
               <p className="text-[8.5px]">da Nota Fiscal de Consumidor Eletronica</p>
             </div>
