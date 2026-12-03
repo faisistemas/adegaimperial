@@ -6,7 +6,16 @@ import {
   ArrowRightLeft, Sliders, TrendingUp, TrendingDown, Upload
 } from 'lucide-react';
 import { useAdega } from '../../context/AdegaContext';
-import { Product, ProductCategory, ProductType, UnitOfMeasure } from '../../types';
+import { Product, ProductCategory, ProductSaleType, ProductType, UnitOfMeasure } from '../../types';
+import {
+  getStockBreakdown,
+  getSaleType,
+  getUnitsPerPackage,
+  getPackLabel,
+  getNormalPackPrice,
+  getWholesalePackPrice,
+  getMinWholesaleQty,
+} from '../../utils/packaging';
 import { ModalMovimentacaoEstoque } from './ModalMovimentacaoEstoque';
 import { ModalHistoricoMovimentacoes } from './ModalHistoricoMovimentacoes';
 
@@ -79,6 +88,8 @@ export const ProdutosCatalogoTab: React.FC = () => {
     setTimeout(() => setToastMessage(null), 4500);
   };
 
+  const [formError, setFormError] = useState<string | null>(null);
+
   // Form State for Product Add/Edit
   const [formData, setFormData] = useState<Partial<Product>>({
     name: '',
@@ -86,16 +97,20 @@ export const ProdutosCatalogoTab: React.FC = () => {
     packagingBarcode: '',
     category: 'destilados',
     subcategory: '',
-    price: 99.90,
-    costPrice: 50.00,
-    wholesalePrice: 89.90,
+    price: 5.00,
+    costPrice: 3.00,
+    packPrice: 50.00,
+    wholesalePrice: 48.00,
+    minWholesaleQty: 2,
+    saleType: 'AMBOS',
+    unitsPerPackage: 12,
     targetMarkupPercent: 65,
-    marginPercent: 49.9,
-    stockUnits: 12,
-    minStockAlert: 4,
-    maxStock: 48,
-    tipoEmbalagem: 'UN',
-    fatorConversaoEmbalagem: 1,
+    marginPercent: 40,
+    stockUnits: 120,
+    minStockAlert: 12,
+    maxStock: 240,
+    tipoEmbalagem: 'FARDO',
+    fatorConversaoEmbalagem: 12,
     isFractionable: false,
     bottleVolumeMl: 1000,
     doseVolumeMl: 50,
@@ -147,17 +162,22 @@ export const ProdutosCatalogoTab: React.FC = () => {
 
   const openCreateModal = () => {
     setEditingProduct(null);
+    setFormError(null);
     setFormData({
       name: '',
       barcode: Math.floor(7890000000000 + Math.random() * 99999999999).toString(),
       packagingBarcode: '',
       category: (categories[0]?.slug as ProductCategory) || 'destilados',
       subcategory: '',
-      price: 89.90,
-      costPrice: 45.00,
-      wholesalePrice: 79.90,
+      price: 5.00,
+      costPrice: 3.00,
+      packPrice: 50.00,
+      wholesalePrice: 48.00,
+      minWholesaleQty: 2,
+      saleType: 'UNIDADE',
+      unitsPerPackage: 1,
       targetMarkupPercent: 65,
-      marginPercent: 49.9,
+      marginPercent: 40.0,
       stockUnits: 12,
       minStockAlert: 4,
       maxStock: 48,
@@ -179,20 +199,27 @@ export const ProdutosCatalogoTab: React.FC = () => {
 
   const openEditModal = (p: Product) => {
     setEditingProduct(p);
+    setFormError(null);
     const cost = p.costPrice || 0;
     const price = p.price || 0;
     const markup = cost > 0 ? ((price - cost) / cost) * 100 : (p.targetMarkupPercent || 50);
     const margin = price > 0 ? ((price - cost) / price) * 100 : 0;
+    const resolvedSaleType = getSaleType(p);
+    const resolvedUnitsPerPack = getUnitsPerPackage(p);
 
     setFormData({
       ...p,
       subcategory: p.subcategory || '',
       packagingBarcode: p.packagingBarcode || '',
-      wholesalePrice: p.wholesalePrice || Number((price * 0.9).toFixed(2)),
+      saleType: resolvedSaleType,
+      unitsPerPackage: resolvedUnitsPerPack,
+      packPrice: p.packPrice || (resolvedUnitsPerPack > 1 ? Number((price * resolvedUnitsPerPack).toFixed(2)) : 0),
+      wholesalePrice: p.wholesalePrice || 0,
+      minWholesaleQty: p.minWholesaleQty ?? 2,
       targetMarkupPercent: Number(markup.toFixed(1)),
       marginPercent: Number(margin.toFixed(1)),
-      tipoEmbalagem: p.tipoEmbalagem || 'UN',
-      fatorConversaoEmbalagem: p.fatorConversaoEmbalagem || 1,
+      tipoEmbalagem: p.tipoEmbalagem || (resolvedSaleType === 'CAIXA' ? 'CAIXA' : resolvedUnitsPerPack > 1 ? 'FARDO' : 'UN'),
+      fatorConversaoEmbalagem: resolvedUnitsPerPack,
       maxStock: p.maxStock || (p.minStockAlert * 4),
     });
     setIsModalOpen(true);
@@ -201,6 +228,36 @@ export const ProdutosCatalogoTab: React.FC = () => {
   const handleSaveProduct = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name?.trim()) return;
+    setFormError(null);
+
+    const saleType = (formData.saleType || 'UNIDADE') as ProductSaleType;
+    const requiresPackQty = saleType === 'FARDO' || saleType === 'CAIXA' || saleType === 'AMBOS';
+    const rawUnitsPerPack = Number(formData.unitsPerPackage ?? formData.fatorConversaoEmbalagem ?? 1);
+    const unitsPerPackage = saleType === 'UNIDADE' ? 1 : Math.floor(rawUnitsPerPack);
+
+    if (requiresPackQty && (!Number.isFinite(unitsPerPackage) || unitsPerPackage < 2)) {
+      setFormError('Para produtos vendidos em Fardo, Caixa ou Ambos, informe a Quantidade por Embalagem (mínimo 2 unidades).');
+      return;
+    }
+
+    const resolvedPackagingType =
+      formData.tipoEmbalagem && formData.tipoEmbalagem !== 'UN'
+        ? formData.tipoEmbalagem
+        : saleType === 'CAIXA'
+        ? 'CAIXA'
+        : unitsPerPackage > 1
+        ? 'FARDO'
+        : 'UN';
+
+    const resolvedPackPrice = requiresPackQty && Number(formData.packPrice) > 0
+      ? Number(formData.packPrice)
+      : undefined;
+    const resolvedWholesalePrice = Number(formData.wholesalePrice) > 0
+      ? Number(formData.wholesalePrice)
+      : undefined;
+    const resolvedMinWholesaleQty = requiresPackQty || resolvedWholesalePrice
+      ? Math.max(1, Math.floor(Number(formData.minWholesaleQty ?? 2) || 2))
+      : undefined;
 
     if (editingProduct) {
       // Update
@@ -213,12 +270,16 @@ export const ProdutosCatalogoTab: React.FC = () => {
         subcategory: formData.subcategory?.trim() || undefined,
         price: Number(formData.price) || 0,
         costPrice: Number(formData.costPrice) || 0,
-        wholesalePrice: formData.wholesalePrice ? Number(formData.wholesalePrice) : undefined,
+        packPrice: resolvedPackPrice,
+        wholesalePrice: resolvedWholesalePrice,
+        minWholesaleQty: resolvedMinWholesaleQty,
+        saleType,
+        unitsPerPackage,
         targetMarkupPercent: formData.targetMarkupPercent ? Number(formData.targetMarkupPercent) : undefined,
         marginPercent: formData.marginPercent ? Number(formData.marginPercent) : undefined,
         image: formData.image || editingProduct.image,
-        tipoEmbalagem: formData.tipoEmbalagem || 'UN',
-        fatorConversaoEmbalagem: Number(formData.fatorConversaoEmbalagem) || 1,
+        tipoEmbalagem: resolvedPackagingType,
+        fatorConversaoEmbalagem: unitsPerPackage,
         stockUnits: Number(formData.stockUnits) ?? editingProduct.stockUnits,
         minStockAlert: Number(formData.minStockAlert) || 3,
         maxStock: formData.maxStock ? Number(formData.maxStock) : undefined,
@@ -246,12 +307,16 @@ export const ProdutosCatalogoTab: React.FC = () => {
         subcategory: formData.subcategory?.trim() || undefined,
         price: Number(formData.price) || 0,
         costPrice: Number(formData.costPrice) || 0,
-        wholesalePrice: formData.wholesalePrice ? Number(formData.wholesalePrice) : undefined,
+        packPrice: resolvedPackPrice,
+        wholesalePrice: resolvedWholesalePrice,
+        minWholesaleQty: resolvedMinWholesaleQty,
+        saleType,
+        unitsPerPackage,
         targetMarkupPercent: formData.targetMarkupPercent ? Number(formData.targetMarkupPercent) : undefined,
         marginPercent: formData.marginPercent ? Number(formData.marginPercent) : undefined,
         image: formData.image || 'https://images.unsplash.com/photo-1527281400683-1aae777175f8?w=500&auto=format&fit=crop&q=80',
-        tipoEmbalagem: formData.tipoEmbalagem || 'UN',
-        fatorConversaoEmbalagem: Number(formData.fatorConversaoEmbalagem) || 1,
+        tipoEmbalagem: resolvedPackagingType,
+        fatorConversaoEmbalagem: unitsPerPackage,
         stockUnits: Number(formData.stockUnits) || 0,
         minStockAlert: Number(formData.minStockAlert) || 3,
         maxStock: formData.maxStock ? Number(formData.maxStock) : undefined,
@@ -798,12 +863,27 @@ export const ProdutosCatalogoTab: React.FC = () => {
 
                       {/* Packaging Type */}
                       <td className="p-3.5 text-center">
-                        <span className="px-2 py-1 rounded bg-zinc-800/80 text-zinc-300 border border-zinc-700/60 font-mono text-[11px]">
-                          {prod.tipoEmbalagem || 'UN'}
-                          {prod.fatorConversaoEmbalagem && prod.fatorConversaoEmbalagem > 1 && (
-                            <span className="text-amber-400 font-bold ml-1">({prod.fatorConversaoEmbalagem} un)</span>
-                          )}
-                        </span>
+                        {(() => {
+                          const saleType = getSaleType(prod);
+                          const unitsPack = getUnitsPerPackage(prod);
+                          const packLabel = getPackLabel(prod);
+                          return (
+                            <div className="inline-flex flex-col items-center gap-0.5">
+                              <span className="px-2 py-0.5 rounded bg-zinc-800/80 text-zinc-200 border border-zinc-700/60 font-mono text-[11px] font-bold">
+                                {saleType === 'AMBOS'
+                                  ? `UN + ${packLabel.toUpperCase()}`
+                                  : saleType === 'FARDO' || saleType === 'CAIXA'
+                                  ? packLabel.toUpperCase()
+                                  : prod.tipoEmbalagem || 'UN'}
+                              </span>
+                              {unitsPack > 1 && (
+                                <span className="text-[10px] text-amber-400 font-mono font-semibold">
+                                  {unitsPack} un/{packLabel.toLowerCase()}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* Cost Price */}
@@ -811,14 +891,19 @@ export const ProdutosCatalogoTab: React.FC = () => {
                         R$ {(prod.costPrice ?? 0).toFixed(2)}
                       </td>
 
-                      {/* Retail Price */}
+                      {/* Retail / Pack / Wholesale Price */}
                       <td className="p-3.5 text-right">
                         <div className="font-mono font-bold text-white text-sm">
-                          R$ {(prod.price ?? 0).toFixed(2)}
+                          R$ {(prod.price ?? 0).toFixed(2)} <span className="text-[10px] text-zinc-500 font-normal">/un</span>
                         </div>
+                        {(prod.packPrice ?? 0) > 0 && (
+                          <div className="text-[10px] font-mono text-amber-300">
+                            {getPackLabel(prod)}: R$ {getNormalPackPrice(prod).toFixed(2)}
+                          </div>
+                        )}
                         {prod.wholesalePrice !== undefined && prod.wholesalePrice > 0 && (
                           <div className="text-[10px] font-mono text-cyan-400">
-                            Atacado: R$ {(prod.wholesalePrice ?? 0).toFixed(2)}
+                            Atacado ({getMinWholesaleQty(prod)}+): R$ {getWholesalePackPrice(prod).toFixed(2)}
                           </div>
                         )}
                       </td>
@@ -832,32 +917,44 @@ export const ProdutosCatalogoTab: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Stock Units vs Min com DESTAQUE VISUAL VERMELHO PARA ZERADOS */}
+                      {/* Stock Units vs Min + Conversão automática para fardos */}
                       <td className="p-3.5 text-center">
-                        {isZeroStock ? (
-                          <div className="inline-flex flex-col items-center gap-1">
-                            <span className="px-3 py-1.5 rounded-lg font-mono font-black text-xs bg-rose-600 text-white border border-rose-400 shadow-md shadow-rose-950 flex items-center gap-1 animate-pulse">
-                              <AlertOctagon className="w-3.5 h-3.5" />
-                              <span>0 un (ZERADO)</span>
-                            </span>
-                            <span className="text-[10px] text-rose-400 font-medium">
-                              Mínimo: {prod.minStockAlert} un
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="inline-flex items-center gap-2">
-                            <span className={`px-2.5 py-1 rounded font-mono font-bold text-xs ${
-                              isCritical 
-                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' 
-                                : 'bg-zinc-800 text-white border border-zinc-700'
-                            }`}>
-                              {prod.stockUnits} un
-                            </span>
-                            <span className="text-[11px] text-zinc-500 font-mono">
-                              / mín {prod.minStockAlert}
-                            </span>
-                          </div>
-                        )}
+                        {(() => {
+                          const breakdown = getStockBreakdown(prod);
+                          const packLabel = getPackLabel(prod).toLowerCase();
+                          return isZeroStock ? (
+                            <div className="inline-flex flex-col items-center gap-1">
+                              <span className="px-3 py-1.5 rounded-lg font-mono font-black text-xs bg-rose-600 text-white border border-rose-400 shadow-md shadow-rose-950 flex items-center gap-1 animate-pulse">
+                                <AlertOctagon className="w-3.5 h-3.5" />
+                                <span>0 un (ZERADO)</span>
+                              </span>
+                              <span className="text-[10px] text-rose-400 font-medium">
+                                Mínimo: {prod.minStockAlert} un
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="inline-flex flex-col items-center gap-1">
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className={`px-2.5 py-1 rounded font-mono font-bold text-xs ${
+                                  isCritical 
+                                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' 
+                                    : 'bg-zinc-800 text-white border border-zinc-700'
+                                }`}>
+                                  {breakdown.totalUnits} un
+                                </span>
+                                <span className="text-[11px] text-zinc-500 font-mono">
+                                  / mín {prod.minStockAlert}
+                                </span>
+                              </div>
+                              {breakdown.unitsPerPackage > 1 && (
+                                <span className="text-[10px] font-mono text-cyan-400">
+                                  {breakdown.fullPacks} {packLabel}{breakdown.fullPacks === 1 ? '' : 's'}
+                                  {breakdown.remainingUnits > 0 ? ` + ${breakdown.remainingUnits} un` : ''}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* Actions */}
@@ -956,6 +1053,13 @@ export const ProdutosCatalogoTab: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveProduct} className="p-5 space-y-5 max-h-[80vh] overflow-y-auto">
+              {formError && (
+                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold flex items-center gap-2">
+                  <AlertOctagon className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
               {/* Seção 1: Identificação Básica */}
               <div className="space-y-3">
                 <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
@@ -1073,13 +1177,72 @@ export const ProdutosCatalogoTab: React.FC = () => {
                 </div>
               </div>
 
-              {/* Seção 2: Códigos de Barras e Embalagens */}
+              {/* Seção 2: Controle de Embalagem & Códigos de Barras */}
               <div className="space-y-3 border-t border-zinc-800/80 pt-4">
                 <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
                   <Barcode className="w-3.5 h-3.5" />
-                  <span>2. Códigos de Barras & Embalagem</span>
+                  <span>2. Controle de Embalagem & Códigos de Barras</span>
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Tipo de Venda *</label>
+                    <select
+                      value={formData.saleType || 'UNIDADE'}
+                      onChange={(e) => {
+                        const nextSaleType = e.target.value as ProductSaleType;
+                        const currentPackQty = Number(formData.unitsPerPackage ?? formData.fatorConversaoEmbalagem ?? 1);
+                        const nextUnitsPerPack = nextSaleType === 'UNIDADE' ? 1 : currentPackQty > 1 ? currentPackQty : 12;
+                        const nextPackaging =
+                          nextSaleType === 'CAIXA'
+                            ? 'CAIXA'
+                            : nextSaleType === 'FARDO' || nextSaleType === 'AMBOS'
+                            ? (formData.tipoEmbalagem === 'CAIXA' ? 'CAIXA' : 'FARDO')
+                            : 'UN';
+                        setFormError(null);
+                        setFormData({
+                          ...formData,
+                          saleType: nextSaleType,
+                          unitsPerPackage: nextUnitsPerPack,
+                          fatorConversaoEmbalagem: nextUnitsPerPack,
+                          tipoEmbalagem: nextPackaging,
+                        });
+                      }}
+                      className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                    >
+                      <option value="UNIDADE">Unidade (somente avulsa)</option>
+                      <option value="FARDO">Fardo (somente fardo fechado)</option>
+                      <option value="CAIXA">Caixa (somente caixa fechada)</option>
+                      <option value="AMBOS">Ambos (Unidade e Fardo/Caixa)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">
+                      Quantidade por Embalagem {(formData.saleType && formData.saleType !== 'UNIDADE') ? '*' : ''}
+                    </label>
+                    <input
+                      type="number"
+                      min={formData.saleType && formData.saleType !== 'UNIDADE' ? 2 : 1}
+                      required={Boolean(formData.saleType && formData.saleType !== 'UNIDADE')}
+                      disabled={!formData.saleType || formData.saleType === 'UNIDADE'}
+                      value={formData.saleType === 'UNIDADE' ? 1 : (formData.unitsPerPackage ?? formData.fatorConversaoEmbalagem ?? 12)}
+                      onChange={(e) => {
+                        const qty = Math.max(1, Number(e.target.value) || 1);
+                        setFormError(null);
+                        setFormData({
+                          ...formData,
+                          unitsPerPackage: qty,
+                          fatorConversaoEmbalagem: qty,
+                        });
+                      }}
+                      placeholder="Ex: 12, 15, 6"
+                      className="w-full bg-zinc-950 border border-zinc-700 disabled:opacity-50 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
+                    />
+                    <p className="text-[10px] text-zinc-500 mt-1">
+                      Ex.: Cerveja 12 un/fardo, Refrigerante 6 un/pacote.
+                    </p>
+                  </div>
+
                   <div>
                     <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Código de Barras Unitário (EAN-13)</label>
                     <input
@@ -1092,7 +1255,7 @@ export const ProdutosCatalogoTab: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Código da Embalagem / Caixa (DUN-14)</label>
+                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Código do Fardo / Caixa (DUN-14)</label>
                     <input
                       type="text"
                       value={formData.packagingBarcode || ''}
@@ -1103,7 +1266,7 @@ export const ProdutosCatalogoTab: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Tipo de Embalagem</label>
+                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Rótulo da Embalagem</label>
                     <select
                       value={formData.tipoEmbalagem || 'UN'}
                       onChange={(e) => setFormData({ ...formData, tipoEmbalagem: e.target.value })}
@@ -1114,33 +1277,22 @@ export const ProdutosCatalogoTab: React.FC = () => {
                       <option value="LATA">LT - Lata</option>
                       <option value="FARDO">FD - Fardo</option>
                       <option value="CAIXA">CX - Caixa Fechada</option>
-                      <option value="PACK">PK - Pack</option>
+                      <option value="PACK">PK - Pack / Pacote</option>
                       <option value="BARRIL">KEG - Barril de Chopp</option>
                     </select>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Fator de Conversão (un por embalagem)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={formData.fatorConversaoEmbalagem || 1}
-                      onChange={(e) => setFormData({ ...formData, fatorConversaoEmbalagem: Number(e.target.value) })}
-                      className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
-                    />
                   </div>
                 </div>
               </div>
 
-              {/* Seção 3: Precificação, Custo e Margens */}
+              {/* Seção 3: Preços Diferentes & Regra de Atacado */}
               <div className="space-y-3 border-t border-zinc-800/80 pt-4">
                 <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
                   <DollarSign className="w-3.5 h-3.5" />
-                  <span>3. Controle de Custos, Markup & Preço de Venda</span>
+                  <span>3. Preços Diferentes & Regra de Atacado</span>
                 </h4>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Preço de Custo (R$)</label>
+                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Preço de Custo Un. (R$)</label>
                     <input
                       type="number"
                       step="0.01"
@@ -1163,7 +1315,7 @@ export const ProdutosCatalogoTab: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Preço Venda Varejo (R$)</label>
+                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Preço Unitário (R$)</label>
                     <input
                       type="number"
                       step="0.01"
@@ -1175,35 +1327,80 @@ export const ProdutosCatalogoTab: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Preço Atacado / Caixa (R$)</label>
+                    <label className="text-[11px] font-semibold text-amber-300 block mb-1">Preço do Fardo / Caixa (R$)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={formData.packPrice ?? 0}
+                      onChange={(e) => setFormData({ ...formData, packPrice: Number(e.target.value) })}
+                      placeholder="Ex: 50.00"
+                      className="w-full bg-zinc-950 border border-amber-500/40 rounded-lg px-3 py-2 text-xs text-amber-200 font-mono font-bold focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-semibold text-cyan-300 block mb-1">Preço Atacado p/ Fardo (R$)</label>
                     <input
                       type="number"
                       step="0.01"
                       min={0}
                       value={formData.wholesalePrice ?? 0}
                       onChange={(e) => setFormData({ ...formData, wholesalePrice: Number(e.target.value) })}
-                      className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-zinc-300 font-mono focus:outline-none focus:border-amber-500"
+                      placeholder="Ex: 48.00"
+                      className="w-full bg-zinc-950 border border-cyan-500/40 rounded-lg px-3 py-2 text-xs text-cyan-300 font-mono font-bold focus:outline-none focus:border-cyan-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-semibold text-cyan-400 block mb-1">Qtd. Mín. Atacado (fardos)</label>
+                    <input
+                      type="number"
+                      step={1}
+                      min={1}
+                      value={formData.minWholesaleQty ?? 2}
+                      onChange={(e) => setFormData({ ...formData, minWholesaleQty: Math.max(1, Number(e.target.value) || 1) })}
+                      className="w-full bg-zinc-950 border border-cyan-500/40 rounded-lg px-3 py-2 text-xs text-cyan-300 font-mono font-bold focus:outline-none focus:border-cyan-400"
                     />
                   </div>
                 </div>
 
+                {/* Preview da Regra de Conversão & Atacado */}
+                {formData.saleType && formData.saleType !== 'UNIDADE' && (
+                  <div className="bg-cyan-500/10 border border-cyan-500/30 p-3 rounded-lg text-[11px] text-cyan-200 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Conversão automática: <strong>1 {formData.saleType === 'CAIXA' ? 'caixa' : 'fardo'} = {formData.unitsPerPackage || 1} unidades</strong>
+                      </span>
+                      <span className="font-mono font-bold text-white">
+                        Estoque equivalente: {Math.floor((Number(formData.stockUnits) || 0) / Math.max(1, Number(formData.unitsPerPackage) || 1))} {formData.saleType === 'CAIXA' ? 'caixa(s)' : 'fardo(s)'}
+                      </span>
+                    </div>
+                    {(Number(formData.wholesalePrice) || 0) > 0 && (
+                      <div className="text-cyan-300">
+                        Regra de atacado: abaixo de {formData.minWholesaleQty ?? 2} fardo(s) = R$ {(Number(formData.packPrice) || (Number(formData.price) || 0) * Math.max(1, Number(formData.unitsPerPackage) || 1)).toFixed(2)} | a partir de <strong>{formData.minWholesaleQty ?? 2} fardos</strong> = <strong>R$ {(Number(formData.wholesalePrice) || 0).toFixed(2)} cada</strong>.
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="bg-zinc-950 p-2.5 rounded-lg border border-zinc-800 flex items-center justify-between text-xs">
-                  <span className="text-zinc-400">Margem Bruta Estimada:</span>
+                  <span className="text-zinc-400">Margem Bruta Estimada (Unitário):</span>
                   <span className="font-mono font-bold text-emerald-400 text-sm">
                     {formData.marginPercent ?? 0}%
                   </span>
                 </div>
               </div>
 
-              {/* Seção 4: Estoque Mínimo e Quantidades */}
+              {/* Seção 4: Estoque Mínimo e Quantidades (sempre armazenado em unidades) */}
               <div className="space-y-3 border-t border-zinc-800/80 pt-4">
                 <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
                   <ShieldAlert className="w-3.5 h-3.5" />
-                  <span>4. Controle de Estoque & Alerta de Mínimo</span>
+                  <span>4. Controle de Estoque (Armazenado em Unidades)</span>
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Estoque Atual (Unidades)</label>
+                    <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Estoque Atual (Unidades) *</label>
                     <input
                       type="number"
                       min={0}

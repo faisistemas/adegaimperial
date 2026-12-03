@@ -7,7 +7,17 @@ import {
   ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { useAdega } from '../../context/AdegaContext';
-import { CartItem, Product, Order, PaymentDetails } from '../../types';
+import { CartItem, CartSaleMode, Product, Order, PaymentDetails } from '../../types';
+import {
+  getStockBreakdown,
+  canSellByUnit,
+  canSellByPack,
+  getPackLabel,
+  getNormalPackPrice,
+  getWholesalePackPrice,
+  getMinWholesaleQty,
+  resolvePackPricing,
+} from '../../utils/packaging';
 import { ScaleModal } from './ScaleModal';
 import { CheckoutModal } from './CheckoutModal';
 import { ThermalReceiptModal } from './ThermalReceiptModal';
@@ -36,6 +46,12 @@ export const PdvView: React.FC = () => {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [mobileTab, setMobileTab] = useState<'CATALOG' | 'CART'>('CATALOG');
+  const [stockAlert, setStockAlert] = useState<string | null>(null);
+
+  // Modal de seleção Unidade / Fardo / Atacado ao clicar no produto
+  const [saleSelectorProduct, setSaleSelectorProduct] = useState<Product | null>(null);
+  const [selectorMode, setSelectorMode] = useState<CartSaleMode>('UNIDADE');
+  const [selectorQty, setSelectorQty] = useState<number>(1);
 
   // Modals state
   const [scaleModalOpen, setScaleModalOpen] = useState(false);
@@ -123,7 +139,15 @@ export const PdvView: React.FC = () => {
             if (matchedProduct.isWeighed && peripheralSettings?.scale?.autoPriceWeighedProducts) {
               handleOpenScale(matchedProduct);
             } else {
-              handleAddToCart(matchedProduct, false, undefined, isPackBarcode || saleMode === 'ATACADO');
+              const mode: CartSaleMode =
+                isPackBarcode && canSellByPack(matchedProduct)
+                  ? (saleMode === 'ATACADO' ? 'ATACADO' : 'FARDO')
+                  : !canSellByUnit(matchedProduct) && canSellByPack(matchedProduct)
+                  ? (saleMode === 'ATACADO' ? 'ATACADO' : 'FARDO')
+                  : saleMode === 'ATACADO' && canSellByPack(matchedProduct)
+                  ? 'ATACADO'
+                  : 'UNIDADE';
+              handleAddToCart(matchedProduct, false, undefined, mode, 1);
             }
           }
         }
@@ -158,12 +182,40 @@ export const PdvView: React.FC = () => {
     return matchesCategory && matchesSearch;
   });
 
+  const showStockAlert = (msg: string) => {
+    setStockAlert(msg);
+    setTimeout(() => setStockAlert(null), 3500);
+  };
+
+  const getCartUnitsUsedForProduct = (productId: string, items: CartItem[]) => {
+    return items.reduce((sum, it) => {
+      if (it.product.id !== productId || it.isDose || it.weightKg) return sum;
+      const factor = it.saleMode === 'FARDO' || it.saleMode === 'ATACADO' || it.isWholesale
+        ? Math.max(1, Number(it.unitsPerPack) || 1)
+        : 1;
+      return sum + it.quantity * factor;
+    }, 0);
+  };
+
   // Toggle between Retail (Varejo) and Wholesale (Atacado) updating eligible items already in cart
   const handleChangeSaleMode = (nextMode: 'VAREJO' | 'ATACADO') => {
     setSaleMode(nextMode);
     setCartItems((prev) =>
       prev.map((item) => {
         if (item.isDose || item.weightKg) return item;
+        const isPackLine = item.saleMode === 'FARDO' || item.saleMode === 'ATACADO' || canSellByPack(item.product);
+        if (isPackLine && canSellByPack(item.product)) {
+          const pricing = resolvePackPricing(item.product, item.quantity, nextMode === 'ATACADO');
+          return {
+            ...item,
+            saleMode: pricing.isWholesaleApplied ? 'ATACADO' : 'FARDO',
+            isWholesale: pricing.isWholesaleApplied,
+            unitsPerPack: pricing.unitsPerPackage,
+            unitPrice: pricing.unitPrice,
+            totalPrice: pricing.totalPrice,
+          };
+        }
+
         const hasWholesale = Boolean(item.product.wholesalePrice && item.product.wholesalePrice > 0);
         if (!hasWholesale) return item;
 
@@ -173,7 +225,9 @@ export const PdvView: React.FC = () => {
           : Number(item.product.price) || 0;
         return {
           ...item,
+          saleMode: useWholesale ? 'ATACADO' : 'UNIDADE',
           isWholesale: useWholesale,
+          unitsPerPack: 1,
           unitPrice: nextUnitPrice,
           totalPrice: item.quantity * nextUnitPrice,
         };
@@ -181,12 +235,27 @@ export const PdvView: React.FC = () => {
     );
   };
 
-  // Cart operations
+  const openProductSaleSelector = (product: Product) => {
+    const allowUnit = canSellByUnit(product);
+    const allowPack = canSellByPack(product);
+    const initialMode: CartSaleMode =
+      !allowUnit && allowPack
+        ? (saleMode === 'ATACADO' && Number(product.wholesalePrice) > 0 ? 'ATACADO' : 'FARDO')
+        : saleMode === 'ATACADO' && allowPack
+        ? 'ATACADO'
+        : 'UNIDADE';
+    setSelectorMode(initialMode);
+    setSelectorQty(initialMode === 'ATACADO' ? getMinWholesaleQty(product) : 1);
+    setSaleSelectorProduct(product);
+  };
+
+  // Cart operations (suporta Unidade, Fardo e Atacado com conversão e regra automática de quantidade mínima)
   const handleAddToCart = (
     product: Product,
     isDose: boolean = false,
     weightKg?: number,
-    forceWholesale?: boolean
+    explicitMode?: CartSaleMode,
+    qtyToAdd: number = 1
   ) => {
     // If product is weighed and no weight specified yet, open the Toledo Scale modal automatically
     if (product.isWeighed && !weightKg && peripheralSettings?.scale?.autoPriceWeighedProducts) {
@@ -194,71 +263,193 @@ export const PdvView: React.FC = () => {
       return;
     }
 
+    const addQty = Math.max(1, Math.floor(Number(qtyToAdd) || 1));
+
+    if (isDose || weightKg) {
+      playSuccessBeep();
+      const unitPrice = isDose
+        ? (product.pricePerDose || 20.00)
+        : (product.pricePerKg || product.price) * (weightKg || 1);
+      const existingIndex = cartItems.findIndex(
+        (item) => item.product.id === product.id && item.isDose === isDose && item.weightKg === weightKg
+      );
+      if (existingIndex > -1 && !weightKg) {
+        setCartItems((prev) =>
+          prev.map((item, idx) =>
+            idx === existingIndex
+              ? { ...item, quantity: item.quantity + addQty, totalPrice: (item.quantity + addQty) * item.unitPrice }
+              : item
+          )
+        );
+      } else {
+        setCartItems((prev) => [
+          ...prev,
+          {
+            product,
+            quantity: addQty,
+            isDose,
+            isWholesale: false,
+            saleMode: 'UNIDADE',
+            unitsPerPack: 1,
+            weightKg,
+            unitPrice,
+            discount: 0,
+            totalPrice: unitPrice * addQty,
+          },
+        ]);
+      }
+      return;
+    }
+
+    const allowUnit = canSellByUnit(product);
+    const allowPack = canSellByPack(product);
+    let targetMode: CartSaleMode = explicitMode || (saleMode === 'ATACADO' && (allowPack || Number(product.wholesalePrice) > 0) ? 'ATACADO' : 'UNIDADE');
+    if (targetMode === 'UNIDADE' && !allowUnit && allowPack) {
+      targetMode = 'FARDO';
+    }
+    if ((targetMode === 'FARDO' || targetMode === 'ATACADO') && !allowPack && !Number(product.wholesalePrice)) {
+      targetMode = 'UNIDADE';
+    }
+
+    const isPackTransaction = (targetMode === 'FARDO' || targetMode === 'ATACADO') && allowPack;
+    const unitsPerPack = isPackTransaction ? Math.max(1, getStockBreakdown(product).unitsPerPackage) : 1;
+    const unitsNeeded = addQty * unitsPerPack;
+    const availableUnits = Math.max(0, Number(product.stockUnits) || 0);
+    const alreadyInCartUnits = getCartUnitsUsedForProduct(product.id, cartItems);
+
+    if (availableUnits > 0 && alreadyInCartUnits + unitsNeeded > availableUnits) {
+      playErrorBuzz();
+      showStockAlert(
+        `Estoque insuficiente para "${product.name}": disponível ${availableUnits} un (${unitsNeeded} un solicitadas + ${alreadyInCartUnits} un no carrinho).`
+      );
+      return;
+    }
+
     playSuccessBeep();
-    const hasWholesale = Boolean(product.wholesalePrice && product.wholesalePrice > 0);
-    const useWholesale = !isDose && !weightKg && hasWholesale && (forceWholesale ?? saleMode === 'ATACADO');
-    const unitPrice = isDose
-      ? (product.pricePerDose || 20.00)
-      : weightKg
-      ? (product.pricePerKg || product.price) * weightKg
-      : useWholesale
-      ? Number(product.wholesalePrice)
-      : product.price;
 
-    const existingIndex = cartItems.findIndex(
-      (item) =>
-        item.product.id === product.id &&
-        item.isDose === isDose &&
-        Boolean(item.isWholesale) === useWholesale &&
-        item.weightKg === weightKg
-    );
+    const existingIndex = cartItems.findIndex((item) => {
+      if (item.product.id !== product.id || item.isDose || item.weightKg) return false;
+      const itemIsPack = item.saleMode === 'FARDO' || item.saleMode === 'ATACADO';
+      if (isPackTransaction) return itemIsPack;
+      return item.saleMode !== 'FARDO' && item.saleMode !== 'ATACADO' && !item.isWholesale;
+    });
 
-    if (existingIndex > -1 && !weightKg) {
+    if (existingIndex > -1) {
       setCartItems((prev) =>
         prev.map((item, idx) => {
-          if (idx === existingIndex) {
-            const newQty = item.quantity + 1;
+          if (idx !== existingIndex) return item;
+          const newQty = item.quantity + addQty;
+          if (isPackTransaction) {
+            const forceWholesale = targetMode === 'ATACADO' || item.saleMode === 'ATACADO' || saleMode === 'ATACADO';
+            const pricing = resolvePackPricing(product, newQty, forceWholesale);
             return {
               ...item,
               quantity: newQty,
-              totalPrice: newQty * item.unitPrice,
+              saleMode: pricing.isWholesaleApplied ? 'ATACADO' : 'FARDO',
+              isWholesale: pricing.isWholesaleApplied,
+              unitsPerPack: pricing.unitsPerPackage,
+              unitPrice: pricing.unitPrice,
+              totalPrice: pricing.totalPrice,
             };
           }
-          return item;
+          return {
+            ...item,
+            quantity: newQty,
+            totalPrice: Number((newQty * item.unitPrice).toFixed(2)),
+          };
         })
       );
+    } else if (isPackTransaction) {
+      const pricing = resolvePackPricing(product, addQty, targetMode === 'ATACADO' || saleMode === 'ATACADO');
+      setCartItems((prev) => [
+        ...prev,
+        {
+          product,
+          quantity: addQty,
+          isDose: false,
+          isWholesale: pricing.isWholesaleApplied,
+          saleMode: pricing.isWholesaleApplied ? 'ATACADO' : 'FARDO',
+          unitsPerPack: pricing.unitsPerPackage,
+          unitPrice: pricing.unitPrice,
+          discount: 0,
+          totalPrice: pricing.totalPrice,
+        },
+      ]);
     } else {
-      const newItem: CartItem = {
-        product,
-        quantity: 1,
-        isDose,
-        isWholesale: useWholesale,
-        weightKg,
-        unitPrice,
-        discount: 0,
-        totalPrice: unitPrice,
-      };
-      setCartItems((prev) => [...prev, newItem]);
+      const useUnitWholesale = targetMode === 'ATACADO' && Number(product.wholesalePrice) > 0;
+      const unitPrice = useUnitWholesale ? Number(product.wholesalePrice) : Number(product.price) || 0;
+      setCartItems((prev) => [
+        ...prev,
+        {
+          product,
+          quantity: addQty,
+          isDose: false,
+          isWholesale: useUnitWholesale,
+          saleMode: useUnitWholesale ? 'ATACADO' : 'UNIDADE',
+          unitsPerPack: 1,
+          unitPrice,
+          discount: 0,
+          totalPrice: Number((unitPrice * addQty).toFixed(2)),
+        },
+      ]);
     }
   };
 
   const handleUpdateQuantity = (index: number, delta: number) => {
-    setCartItems((prev) =>
-      prev
-        .map((item, i) => {
-          if (i === index) {
-            const newQty = item.quantity + delta;
-            if (newQty <= 0) return null;
-            return {
-              ...item,
-              quantity: newQty,
-              totalPrice: newQty * item.unitPrice,
-            };
-          }
-          return item;
-        })
-        .filter(Boolean) as CartItem[]
-    );
+    setCartItems((prev) => {
+      const targetItem = prev[index];
+      if (!targetItem) return prev;
+      const newQty = targetItem.quantity + delta;
+      if (newQty <= 0) {
+        return prev.filter((_, i) => i !== index);
+      }
+
+      if (!targetItem.isDose && !targetItem.weightKg && delta > 0) {
+        const factor =
+          targetItem.saleMode === 'FARDO' || targetItem.saleMode === 'ATACADO' || targetItem.isWholesale
+            ? Math.max(1, Number(targetItem.unitsPerPack) || 1)
+            : 1;
+        const availableUnits = Math.max(0, Number(targetItem.product.stockUnits) || 0);
+        const otherCartUnits = prev.reduce((sum, it, i) => {
+          if (i === index || it.product.id !== targetItem.product.id || it.isDose || it.weightKg) return sum;
+          const f = it.saleMode === 'FARDO' || it.saleMode === 'ATACADO' || it.isWholesale
+            ? Math.max(1, Number(it.unitsPerPack) || 1)
+            : 1;
+          return sum + it.quantity * f;
+        }, 0);
+
+        if (availableUnits > 0 && otherCartUnits + newQty * factor > availableUnits) {
+          playErrorBuzz();
+          showStockAlert(`Limite de estoque atingido para "${targetItem.product.name}" (${availableUnits} un disponíveis).`);
+          return prev;
+        }
+      }
+
+      return prev.map((item, i) => {
+        if (i !== index) return item;
+        const isPackLine =
+          (item.saleMode === 'FARDO' || item.saleMode === 'ATACADO') &&
+          canSellByPack(item.product);
+        if (isPackLine) {
+          // Aplica ou reverte regra automática de atacado ao atingir/sair da quantidade mínima
+          const pricing = resolvePackPricing(item.product, newQty, saleMode === 'ATACADO');
+          return {
+            ...item,
+            quantity: newQty,
+            saleMode: pricing.isWholesaleApplied ? 'ATACADO' : 'FARDO',
+            isWholesale: pricing.isWholesaleApplied,
+            unitsPerPack: pricing.unitsPerPackage,
+            unitPrice: pricing.unitPrice,
+            totalPrice: pricing.totalPrice,
+          };
+        }
+        return {
+          ...item,
+          quantity: newQty,
+          totalPrice: Number((newQty * item.unitPrice).toFixed(2)),
+        };
+      });
+    });
   };
 
   const requestRemoveItem = (index: number) => {
@@ -542,18 +733,42 @@ export const PdvView: React.FC = () => {
           </button>
         </div>
 
+        {/* Alerta de estoque insuficiente */}
+        {stockAlert && (
+          <div className="mx-3 sm:mx-4 mt-2 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold flex items-center justify-between gap-2 shrink-0">
+            <span>{stockAlert}</span>
+            <button type="button" onClick={() => setStockAlert(null)} className="text-rose-300 hover:text-white cursor-pointer">×</button>
+          </div>
+        )}
+
         {/* Product Touch Grid */}
         <div className="flex-1 min-h-0 p-2.5 sm:p-4 pb-28 sm:pb-32 lg:pb-4 overflow-y-auto overscroll-contain grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-3 content-start">
           {(filteredProducts || []).map((product) => {
-            const hasOpenBottle = product.isFractionable && (product.openBottleVolumeMl ?? 0) > 0;
             const openBottlePercent = product.isFractionable && product.bottleVolumeMl 
               ? Math.round(((product.openBottleVolumeMl || 0) / product.bottleVolumeMl) * 100)
               : 0;
+            const breakdown = getStockBreakdown(product);
+            const allowUnit = canSellByUnit(product);
+            const allowPack = canSellByPack(product);
+            const packLabel = getPackLabel(product);
+            const normalPackPrice = getNormalPackPrice(product);
+            const wholesalePackPrice = getWholesalePackPrice(product);
+            const minWholesaleQty = getMinWholesaleQty(product);
+            const hasWholesalePrice = Boolean(product.wholesalePrice && product.wholesalePrice > 0);
 
             return (
               <div
                 key={product.id}
-                className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 flex flex-col justify-between hover:border-zinc-700 transition-all group shadow-sm hover:shadow-lg"
+                onClick={() => {
+                  if (product.isWeighed) {
+                    handleOpenScale(product);
+                  } else if (allowPack || hasWholesalePrice) {
+                    openProductSaleSelector(product);
+                  }
+                }}
+                className={`bg-zinc-900 border border-zinc-800 rounded-2xl p-3 flex flex-col justify-between hover:border-zinc-700 transition-all group shadow-sm hover:shadow-lg ${
+                  (allowPack || hasWholesalePrice || product.isWeighed) ? 'cursor-pointer' : ''
+                }`}
               >
                 <div>
                   <div className="relative h-32 w-full rounded-xl overflow-hidden mb-2.5 bg-zinc-950">
@@ -562,8 +777,13 @@ export const PdvView: React.FC = () => {
                       alt={product.name}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
-                    <div className="absolute top-2 right-2 bg-zinc-950/80 backdrop-blur-md px-2 py-0.5 rounded-md text-[10px] font-mono text-zinc-300 border border-zinc-800">
-                      {product.stockUnits} un em estoque
+                    <div className="absolute top-2 right-2 bg-zinc-950/85 backdrop-blur-md px-2 py-0.5 rounded-md text-[10px] font-mono text-zinc-200 border border-zinc-800 text-right">
+                      <div>{breakdown.totalUnits} un</div>
+                      {breakdown.unitsPerPackage > 1 && (
+                        <div className="text-[9px] text-cyan-300 font-semibold">
+                          {breakdown.fullPacks} {packLabel.toLowerCase()}{breakdown.fullPacks === 1 ? '' : 's'}
+                        </div>
+                      )}
                     </div>
 
                     {product.isWeighed && (
@@ -594,81 +814,102 @@ export const PdvView: React.FC = () => {
                   <h3 className="font-semibold text-xs text-zinc-100 line-clamp-2 leading-tight">
                     {product.name}
                   </h3>
-                  <p className="text-[10px] text-zinc-500 font-mono mt-0.5">EAN: {product.barcode}</p>
+                  <p className="text-[10px] text-zinc-500 font-mono mt-0.5">
+                    EAN: {product.barcode}
+                    {breakdown.unitsPerPackage > 1 ? ` • ${breakdown.unitsPerPackage} un/${packLabel.toLowerCase()}` : ''}
+                  </p>
                 </div>
 
-                <div className="pt-3 border-t border-zinc-800/80 mt-2 space-y-2">
-                  {(() => {
-                    const hasWholesale = Boolean(product.wholesalePrice && product.wholesalePrice > 0);
-                    const showingWholesaleMain = !product.isWeighed && saleMode === 'ATACADO' && hasWholesale;
-                    const displayPrice = product.isWeighed
-                      ? Number(product.pricePerKg || product.price || 0)
-                      : showingWholesaleMain
-                      ? Number(product.wholesalePrice || 0)
-                      : Number(product.price || 0);
-
-                    return (
-                      <>
+                <div
+                  className="pt-3 border-t border-zinc-800/80 mt-2 space-y-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {product.isWeighed ? (
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div>
+                        <span className="text-[10px] text-zinc-400 block">Preço por Kg:</span>
+                        <span className="text-sm font-bold font-mono text-zinc-100">
+                          R$ {Number(product.pricePerKg || product.price || 0).toFixed(2)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenScale(product)}
+                        className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs flex items-center gap-1 transition-colors shadow-md cursor-pointer"
+                      >
+                        <Scale className="w-3.5 h-3.5" />
+                        <span>Pesar</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Linha Principal: Unidade (ou Fardo se exclusivo de fardo/caixa) */}
+                      {allowUnit && (
                         <div className="flex items-center justify-between gap-1.5">
                           <div>
-                            <span className={`text-[10px] block ${showingWholesaleMain ? 'text-cyan-400 font-semibold' : 'text-zinc-400'}`}>
-                              {product.isWeighed
-                                ? 'Preço por Kg:'
-                                : showingWholesaleMain
-                                ? `Atacado${product.fatorConversaoEmbalagem && product.fatorConversaoEmbalagem > 1 ? ` (${product.fatorConversaoEmbalagem} un)` : ''}:`
-                                : product.category === 'combos' || product.tipoProduto === 'COMBO'
-                                ? 'Combo:'
-                                : 'Varejo:'}
+                            <span className="text-[10px] text-zinc-400 block">
+                              {product.category === 'combos' || product.tipoProduto === 'COMBO' ? 'Combo:' : 'Unidade:'}
                             </span>
-                            <span className={`text-sm font-bold font-mono ${showingWholesaleMain ? 'text-cyan-300' : 'text-zinc-100'}`}>
-                              R$ {displayPrice.toFixed(2)}
+                            <span className="text-sm font-bold font-mono text-zinc-100">
+                              R$ {Number(product.price || 0).toFixed(2)}
                             </span>
                           </div>
-
                           <button
                             type="button"
-                            onClick={() => {
-                              if (product.isWeighed) {
-                                handleOpenScale(product);
-                              } else {
-                                handleAddToCart(product, false, undefined, showingWholesaleMain);
-                              }
-                            }}
-                            className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1 transition-colors shadow-md cursor-pointer ${
-                              showingWholesaleMain
-                                ? 'bg-cyan-500 hover:bg-cyan-400 text-zinc-950 shadow-cyan-500/10'
-                                : 'bg-amber-500 hover:bg-amber-400 text-zinc-950 shadow-amber-500/10'
-                            }`}
+                            onClick={() => handleAddToCart(product, false, undefined, 'UNIDADE', 1)}
+                            className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs flex items-center gap-1 transition-colors shadow-md shadow-amber-500/10 cursor-pointer"
                           >
-                            {product.isWeighed ? <Scale className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                            <span>{product.isWeighed ? 'Pesar' : 'Adicionar'}</span>
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>{allowPack ? 'Unidade' : 'Adicionar'}</span>
                           </button>
                         </div>
+                      )}
 
-                        {/* Atacado Quick Action when product has wholesalePrice */}
-                        {hasWholesale && !product.isWeighed && (
-                          <div className="flex items-center justify-between pt-1 border-t border-zinc-800/40">
-                            <div>
-                              <span className="text-[10px] text-cyan-400/90 block">
-                                {saleMode === 'ATACADO' ? 'Varejo:' : 'Atacado:'}
-                              </span>
-                              <span className="text-xs font-bold font-mono text-cyan-300">
-                                R$ {(saleMode === 'ATACADO' ? Number(product.price || 0) : Number(product.wholesalePrice || 0)).toFixed(2)}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleAddToCart(product, false, undefined, saleMode !== 'ATACADO')}
-                              className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-cyan-300 border border-cyan-500/30 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
-                            >
-                              <Plus className="w-3 h-3" />
-                              <span>{saleMode === 'ATACADO' ? 'Varejo' : 'Atacado'}</span>
-                            </button>
+                      {/* Linha Fardo / Caixa */}
+                      {allowPack && (
+                        <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-zinc-800/40">
+                          <div>
+                            <span className="text-[10px] text-amber-300/90 block">
+                              {packLabel} ({breakdown.unitsPerPackage} un):
+                            </span>
+                            <span className="text-xs font-bold font-mono text-amber-200">
+                              R$ {normalPackPrice.toFixed(2)}
+                            </span>
                           </div>
-                        )}
-                      </>
-                    );
-                  })()}
+                          <button
+                            type="button"
+                            onClick={() => handleAddToCart(product, false, undefined, 'FARDO', 1)}
+                            className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-300 border border-amber-500/30 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>{packLabel}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Linha Atacado (com quantidade mínima e opção de seleção detalhada) */}
+                      {hasWholesalePrice && (
+                        <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-zinc-800/40">
+                          <div>
+                            <span className="text-[10px] text-cyan-400 block">
+                              Atacado ({allowPack ? `${minWholesaleQty}+ ${packLabel.toLowerCase()}s` : 'unid.'}):
+                            </span>
+                            <span className="text-xs font-bold font-mono text-cyan-300">
+                              R$ {wholesalePackPrice.toFixed(2)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openProductSaleSelector(product)}
+                            className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/40 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Atacado</span>
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
 
                   {/* Dose Button if fractionable */}
                   {product.isFractionable && product.pricePerDose && (
@@ -779,7 +1020,7 @@ export const PdvView: React.FC = () => {
                       {item.product.name}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 text-[11px] mt-0.5">
+                  <div className="flex items-center flex-wrap gap-1.5 text-[11px] mt-0.5">
                     {item.isDose ? (
                       <span className="text-amber-400 font-medium flex items-center gap-0.5">
                         <Droplets className="w-3 h-3" />
@@ -789,12 +1030,16 @@ export const PdvView: React.FC = () => {
                       <span className="text-cyan-400 font-medium font-mono">
                         {(item.weightKg ?? 0).toFixed(3)}kg (Balança)
                       </span>
-                    ) : item.isWholesale ? (
+                    ) : item.saleMode === 'ATACADO' || item.isWholesale ? (
                       <span className="text-cyan-400 font-semibold">
-                        Atacado
+                        Atacado{item.unitsPerPack && item.unitsPerPack > 1 ? ` (${getPackLabel(item.product)} ${item.unitsPerPack} un → ${item.quantity * item.unitsPerPack} un)` : ''}
+                      </span>
+                    ) : item.saleMode === 'FARDO' ? (
+                      <span className="text-amber-300 font-semibold">
+                        {getPackLabel(item.product)} ({item.unitsPerPack || 1} un → {item.quantity * (item.unitsPerPack || 1)} un)
                       </span>
                     ) : (
-                      <span className="text-zinc-400">Garrafa / Unidade</span>
+                      <span className="text-zinc-400">Unidade</span>
                     )}
                     <span className="text-zinc-500 font-mono">
                       x R$ {(item.unitPrice ?? 0).toFixed(2)}
@@ -898,6 +1143,220 @@ export const PdvView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Modal de Seleção: Unidade / Fardo / Atacado com Conversão e Regra Automática */}
+      {saleSelectorProduct && (() => {
+        const prod = saleSelectorProduct;
+        const breakdown = getStockBreakdown(prod);
+        const allowUnit = canSellByUnit(prod);
+        const allowPack = canSellByPack(prod);
+        const packLabel = getPackLabel(prod);
+        const hasWholesale = Number(prod.wholesalePrice) > 0;
+        const minWholesaleQty = getMinWholesaleQty(prod);
+        const safeQty = Math.max(1, Math.floor(Number(selectorQty) || 1));
+
+        const isPackMode = selectorMode === 'FARDO' || (selectorMode === 'ATACADO' && allowPack);
+        const packPricing = resolvePackPricing(prod, safeQty, selectorMode === 'ATACADO');
+        const unitPriceSelected = isPackMode
+          ? packPricing.unitPrice
+          : selectorMode === 'ATACADO' && hasWholesale
+          ? getWholesalePackPrice(prod)
+          : Number(prod.price) || 0;
+        const unitsToDeduct = isPackMode ? packPricing.unitsDeducted : safeQty;
+        const totalSelected = Number((safeQty * unitPriceSelected).toFixed(2));
+        const remainingAfterCart = Math.max(0, breakdown.totalUnits - getCartUnitsUsedForProduct(prod.id, cartItems));
+        const exceedsStock = breakdown.totalUnits > 0 && unitsToDeduct > remainingAfterCart;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-md w-full shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+              <div className="px-5 py-4 border-b border-zinc-800 bg-zinc-950 flex items-center justify-between">
+                <div className="min-w-0 pr-3">
+                  <p className="text-[11px] uppercase tracking-wider font-bold text-amber-400">Selecionar Tipo de Venda</p>
+                  <h3 className="text-sm font-bold text-white truncate">{prod.name}</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSaleSelectorProduct(null)}
+                  className="text-zinc-400 hover:text-white text-sm px-2 py-1 rounded-lg bg-zinc-800 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                {/* Estoque em unidades e equivalente em fardos */}
+                <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-3 flex items-center justify-between">
+                  <div>
+                    <span className="text-zinc-400 block text-[11px]">Estoque disponível:</span>
+                    <span className="text-sm font-bold text-white font-mono">
+                      {breakdown.totalUnits} unidades
+                    </span>
+                    {breakdown.unitsPerPackage > 1 && (
+                      <span className="text-cyan-300 font-semibold ml-1.5">
+                        ({breakdown.fullPacks} {packLabel.toLowerCase()}{breakdown.fullPacks === 1 ? '' : 's'})
+                      </span>
+                    )}
+                  </div>
+                  {breakdown.unitsPerPackage > 1 && (
+                    <span className="px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-amber-300">
+                      1 {packLabel.toLowerCase()} = {breakdown.unitsPerPackage} un
+                    </span>
+                  )}
+                </div>
+
+                {/* Tipo de Venda */}
+                <div className="space-y-2">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block">
+                    Tipo de Venda:
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      disabled={!allowUnit}
+                      onClick={() => setSelectorMode('UNIDADE')}
+                      className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        selectorMode === 'UNIDADE'
+                          ? 'bg-amber-500/15 border-amber-500 text-amber-300 font-bold'
+                          : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="text-xs">Unidade</div>
+                      <div className="font-mono text-[11px] mt-0.5">R$ {Number(prod.price || 0).toFixed(2)}</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!allowPack}
+                      onClick={() => setSelectorMode('FARDO')}
+                      className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        selectorMode === 'FARDO'
+                          ? 'bg-amber-500/15 border-amber-500 text-amber-300 font-bold'
+                          : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="text-xs">{packLabel}</div>
+                      <div className="font-mono text-[11px] mt-0.5">
+                        {allowPack ? `R$ ${getNormalPackPrice(prod).toFixed(2)}` : 'N/A'}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!hasWholesale}
+                      onClick={() => {
+                        setSelectorMode('ATACADO');
+                        if (allowPack && selectorQty < minWholesaleQty) {
+                          setSelectorQty(minWholesaleQty);
+                        }
+                      }}
+                      className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        selectorMode === 'ATACADO'
+                          ? 'bg-cyan-500/15 border-cyan-500 text-cyan-300 font-bold'
+                          : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="text-xs">Atacado</div>
+                      <div className="font-mono text-[11px] mt-0.5">
+                        {hasWholesale ? `R$ ${getWholesalePackPrice(prod).toFixed(2)}` : 'N/A'}
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quantidade */}
+                <div className="flex items-center justify-between bg-zinc-950 border border-zinc-800 rounded-xl p-3">
+                  <div>
+                    <span className="text-zinc-300 font-semibold block">
+                      Quantidade ({isPackMode ? `${packLabel.toLowerCase()}(s)` : 'unidade(s)'}):
+                    </span>
+                    <span className="text-[11px] text-zinc-400">
+                      Baixa no estoque: <strong className="text-white font-mono">{unitsToDeduct} unidades</strong>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectorQty((q) => Math.max(1, q - 1))}
+                      className="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white font-bold flex items-center justify-center cursor-pointer"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      value={safeQty}
+                      onChange={(e) => setSelectorQty(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
+                      className="w-16 text-center bg-zinc-900 border border-zinc-700 rounded-lg py-1.5 text-sm font-mono font-bold text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setSelectorQty((q) => q + 1)}
+                      className="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white font-bold flex items-center justify-center cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                {/* Mensagem de regra automática de atacado */}
+                {isPackMode && hasWholesale && (
+                  <div className={`p-2.5 rounded-lg border text-[11px] ${
+                    packPricing.isWholesaleApplied
+                      ? 'bg-cyan-500/10 border-cyan-500/40 text-cyan-300'
+                      : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+                  }`}>
+                    {packPricing.isWholesaleApplied
+                      ? `Preço de atacado aplicado: R$ ${unitPriceSelected.toFixed(2)} por ${packLabel.toLowerCase()}!`
+                      : `Adicione ${minWholesaleQty} ou mais ${packLabel.toLowerCase()}s para ativar automaticamente o preço de atacado (R$ ${getWholesalePackPrice(prod).toFixed(2)}).`}
+                  </div>
+                )}
+
+                {exceedsStock && (
+                  <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-[11px] font-semibold">
+                    A quantidade selecionada ({unitsToDeduct} un) excede o estoque disponível ({remainingAfterCart} un restantes).
+                  </div>
+                )}
+
+                {/* Total */}
+                <div className="flex items-center justify-between pt-2 border-t border-zinc-800">
+                  <div>
+                    <span className="text-[11px] text-zinc-400 block">Total:</span>
+                    <span className="text-lg font-black font-mono text-emerald-400">
+                      R$ {totalSelected.toFixed(2)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSaleSelectorProduct(null)}
+                      className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-semibold cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exceedsStock}
+                      onClick={() => {
+                        const finalMode: CartSaleMode =
+                          isPackMode && packPricing.isWholesaleApplied
+                            ? 'ATACADO'
+                            : selectorMode;
+                        handleAddToCart(prod, false, undefined, finalMode, safeQty);
+                        setSaleSelectorProduct(null);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-zinc-700 disabled:text-zinc-400 text-zinc-950 font-bold cursor-pointer"
+                    >
+                      Adicionar ao Carrinho
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Peripherals & Checkout Modals */}
       <ScaleModal

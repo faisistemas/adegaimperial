@@ -6,6 +6,7 @@ import {
   clearAllAdegaStorage 
 } from '../utils/storage';
 import { getSupabaseClient } from '../lib/supabase';
+import { getUnitsPerPackage } from '../utils/packaging';
 import { 
   User, UserRole, Store, Product, Table, Comanda, Order, DoseAuditLog, 
   CashRegisterSession, FiscalDocument, Customer, CartItem, PaymentDetails, OrderStatus, PaymentMethod,
@@ -556,7 +557,11 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const meta: Record<string, Partial<Product>> = {};
     prods.forEach((p) => {
       meta[p.id] = {
+        packPrice: p.packPrice,
         wholesalePrice: p.wholesalePrice,
+        minWholesaleQty: p.minWholesaleQty,
+        saleType: p.saleType,
+        unitsPerPackage: p.unitsPerPackage ?? p.fatorConversaoEmbalagem,
         packagingBarcode: p.packagingBarcode,
         tipoEmbalagem: p.tipoEmbalagem,
         fatorConversaoEmbalagem: p.fatorConversaoEmbalagem,
@@ -2363,9 +2368,17 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           venderChoppTorneira(tap.id, 0.5 * item.quantity);
         }
       } else if (!item.weightKg) {
-        // 4. Venda de produto unitário padrão
+        // 4. Venda por unidade, fardo ou atacado (estoque sempre armazenado e debitado em unidades)
         const targetProd = workingProducts.get(item.product.id) || { ...item.product };
-        const nextUnits = Math.max(0, (Number(targetProd.stockUnits) || 0) - (Number(item.quantity) || 0));
+        const isPackSale =
+          item.saleMode === 'FARDO' ||
+          item.saleMode === 'ATACADO' ||
+          Boolean(item.isWholesale);
+        const packFactor = isPackSale
+          ? Math.max(1, Number(item.unitsPerPack) || getUnitsPerPackage(targetProd))
+          : 1;
+        const unitsToDeduct = (Number(item.quantity) || 0) * packFactor;
+        const nextUnits = Math.max(0, (Number(targetProd.stockUnits) || 0) - unitsToDeduct);
         workingProducts.set(targetProd.id, {
           ...targetProd,
           stockUnits: nextUnits,
@@ -2375,9 +2388,13 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       // 5. Gestão de Vasilhames Retornáveis
       if (item.product.exigeVasilhame) {
+        const packFactor =
+          item.saleMode === 'FARDO' || item.saleMode === 'ATACADO' || item.isWholesale
+            ? Math.max(1, Number(item.unitsPerPack) || getUnitsPerPackage(item.product))
+            : 1;
         setVasilhames(vas => vas.map(v => v.produtoId === item.product.id ? {
           ...v,
-          garrafasCheiasComCasco: Math.max(0, v.garrafasCheiasComCasco - item.quantity)
+          garrafasCheiasComCasco: Math.max(0, v.garrafasCheiasComCasco - item.quantity * packFactor)
         } : v));
       }
     });
@@ -2636,15 +2653,23 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         detalhes: itemDev.detalhes
       });
 
-      // Se o destino for RETORNO_ESTOQUE, devolve as unidades físicas ao estoque
+      // Se o destino for RETORNO_ESTOQUE, devolve as unidades físicas ao estoque (convertendo fardo -> unidades)
       if (itemDev.destino === 'RETORNO_ESTOQUE') {
+        const isPackSale =
+          orderItem.saleMode === 'FARDO' ||
+          orderItem.saleMode === 'ATACADO' ||
+          Boolean(orderItem.isWholesale);
+        const packFactor = isPackSale
+          ? Math.max(1, Number(orderItem.unitsPerPack) || getUnitsPerPackage(orderItem.product))
+          : 1;
+        const returnedUnits = itemDev.quantidade * packFactor;
         const currentProd = products.find(p => p.id === itemDev.produtoId);
         const updatedProd = currentProd
-          ? { ...currentProd, stockUnits: currentProd.stockUnits + itemDev.quantidade }
+          ? { ...currentProd, stockUnits: currentProd.stockUnits + returnedUnits }
           : null;
         setProducts(prev => prev.map(p => (
           p.id === itemDev.produtoId
-            ? { ...p, stockUnits: p.stockUnits + itemDev.quantidade }
+            ? { ...p, stockUnits: p.stockUnits + returnedUnits }
             : p
         )));
         if (updatedProd) {
@@ -2657,9 +2682,9 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           produtoId: itemDev.produtoId,
           produtoNome: orderItem.product.name,
           tipo: 'AJUSTE_POSITIVO',
-          quantidade: itemDev.quantidade,
-          saldoAnterior: orderItem.product.stockUnits,
-          saldoPosterior: orderItem.product.stockUnits + itemDev.quantidade,
+          quantidade: returnedUnits,
+          saldoAnterior: currentProd ? currentProd.stockUnits : orderItem.product.stockUnits,
+          saldoPosterior: (currentProd ? currentProd.stockUnits : orderItem.product.stockUnits) + returnedUnits,
           motivo: `Devolução de Venda ${order.code} - ${itemDev.motivo}`,
           usuarioNome: currentUser.name,
           documentoRef: `DEV-${order.code}`

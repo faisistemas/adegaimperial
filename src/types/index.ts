@@ -50,6 +50,8 @@ export interface CategoryItem {
 }
 
 export type ProductType = 'SIMPLES' | 'DOSE' | 'COMBO' | 'VASILHAME';
+export type ProductSaleType = 'UNIDADE' | 'FARDO' | 'CAIXA' | 'AMBOS';
+export type CartSaleMode = 'UNIDADE' | 'FARDO' | 'ATACADO';
 export type UnitOfMeasure = 'UN' | 'ML' | 'L' | 'KG' | 'LT' | 'GF' | 'FD' | 'CX' | 'PK';
 
 export interface Product {
@@ -59,16 +61,20 @@ export interface Product {
   packagingBarcode?: string; // DUN-14 / Código de barras da caixa ou fardo
   category: ProductCategory;
   subcategory?: string; // Subcategoria (ex: Whisky, Gin, Vodka, IPA, Pilsen, Vinho Tinto, etc.)
-  price: number; // Preço de venda varejo / un
+  price: number; // Preço unitário de venda varejo
   costPrice: number; // Preço de custo unitário
-  wholesalePrice?: number; // Preço de venda atacado / embalagem fechada
+  packPrice?: number; // Preço normal do fardo / caixa
+  wholesalePrice?: number; // Preço de atacado por fardo / caixa
+  minWholesaleQty?: number; // Quantidade mínima de fardos/caixas para atacado automático
+  saleType?: ProductSaleType; // 'UNIDADE' | 'FARDO' | 'CAIXA' | 'AMBOS'
+  unitsPerPackage?: number; // Quantidade de unidades dentro do fardo / caixa
   targetMarkupPercent?: number; // Markup planejado (%)
   marginPercent?: number; // Margem bruta (%)
   image: string;
   tipoProduto?: ProductType; // 'SIMPLES', 'DOSE', 'COMBO', 'VASILHAME'
   unidadeMedida?: UnitOfMeasure; // 'UN', 'ML', 'L', 'KG', etc.
-  tipoEmbalagem?: string; // 'UN', 'GARRAFA', 'LATA', 'FARDO', 'CAIXA', 'PACK', 'BAR خانه'
-  fatorConversaoEmbalagem?: number; // Ex: 12 latas por fardo, 24 garrafas por caixa
+  tipoEmbalagem?: string; // 'UN', 'GARRAFA', 'LATA', 'FARDO', 'CAIXA', 'PACK', 'BARRIL'
+  fatorConversaoEmbalagem?: number; // Sinônimo legado de unitsPerPackage
   isFractionable: boolean; // Se é uma garrafa fracionável em doses
   bottleVolumeMl?: number; // Ex: 1000ml (1 Litro) ou 750ml
   doseVolumeMl?: number;   // Ex: 50ml
@@ -93,6 +99,8 @@ export interface CartItem {
   quantity: number;
   isDose: boolean;
   isWholesale?: boolean;
+  saleMode?: CartSaleMode;
+  unitsPerPack?: number;
   weightKg?: number; // Se vendido por peso
   unitPrice: number;
   discount: number;

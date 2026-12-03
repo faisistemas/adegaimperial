@@ -311,7 +311,14 @@ async function startServer() {
                 ? Number(existingProd.stock_units)
                 : Number(p.stockUnits || 0);
 
-              const newStock = Math.max(0, currentStock - (Number(item.quantity) || 1));
+              const isPackSale =
+                item.saleMode === 'FARDO' ||
+                item.saleMode === 'ATACADO' ||
+                Boolean(item.isWholesale);
+              const packFactor = isPackSale
+                ? Math.max(1, Number(item.unitsPerPack || p.unitsPerPackage || p.fatorConversaoEmbalagem || 1))
+                : 1;
+              const newStock = Math.max(0, currentStock - (Number(item.quantity) || 1) * packFactor);
 
               await supabase.from('produtos').upsert({
                 id: p.id,
