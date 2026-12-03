@@ -26,6 +26,8 @@ const LEGACY_MOCK_VALUES = new Set([
   '(11) 3088-9900',
   'Av. Paulista, 1500 - Bela Vista, São Paulo - SP',
   'Alameda Lorena, 1420 - Jardins',
+  'Alameda Lorena, 1420 - Jardins, São Paulo - SP',
+  'Alameda Lorena, 1420 - Jardins, São Paulo-SP',
 ]);
 
 const sanitizeConfigValue = (val?: string) => {
@@ -214,6 +216,8 @@ export const ConfiguracoesView: React.FC = () => {
   const { modulePermissions, updateModulePermissions, systemLogo, updateSystemLogo, activeStore, updateStoreConfig } = useAdega();
   const [activeSubTab, setActiveSubTab] = useState<'geral' | 'horarios' | 'feriados' | 'notificacoes' | 'auditoria' | 'permissoes'>('geral');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [isSavingConfig, setIsSavingConfig] = useState(false);
+  const [hasUnsavedDadosChanges, setHasUnsavedDadosChanges] = useState(false);
 
   // Estado de controle de permissões por cargo
   const [selectedRole, setSelectedRole] = useState<UserRole>('WAITER');
@@ -341,29 +345,42 @@ export const ConfiguracoesView: React.FC = () => {
     return base;
   });
 
-  // Sincroniza dados da loja caso atualize do Supabase
+  // Sincroniza dados da loja caso atualize do Supabase (enquanto não houver edição manual pendente)
   useEffect(() => {
-    if (!activeStore) return;
+    if (!activeStore || hasUnsavedDadosChanges) return;
     setDados((prev) => {
       const nextEndereco = sanitizeConfigValue(activeStore.address);
       const nextCnpj = sanitizeConfigValue(activeStore.cnpj);
       const nextTel = sanitizeConfigValue(activeStore.phone);
-      const shouldSync =
-        (!prev.endereco && nextEndereco) ||
-        (!prev.cnpj && nextCnpj) ||
-        (!prev.telefone && nextTel);
-      if (!shouldSync) return prev;
+      const nextNome = activeStore.name || prev.nome;
+      const nextCidade = activeStore.city || '';
+      const nextEstado = activeStore.state || '';
+      if (
+        prev.nome === nextNome &&
+        prev.cnpj === nextCnpj &&
+        prev.telefone === nextTel &&
+        prev.endereco === nextEndereco &&
+        (prev.cidade || '') === nextCidade &&
+        (prev.estado || '') === nextEstado
+      ) {
+        return prev;
+      }
       return {
         ...prev,
-        nome: activeStore.name || prev.nome,
-        cnpj: prev.cnpj || nextCnpj,
-        telefone: prev.telefone || nextTel,
-        endereco: prev.endereco || nextEndereco,
-        cidade: prev.cidade || activeStore.city || '',
-        estado: prev.estado || activeStore.state || '',
+        nome: nextNome,
+        cnpj: nextCnpj,
+        telefone: nextTel,
+        endereco: nextEndereco,
+        cidade: nextCidade,
+        estado: nextEstado,
       };
     });
-  }, [activeStore]);
+  }, [activeStore, hasUnsavedDadosChanges]);
+
+  const updateDadosField = (patch: Partial<DadosAdeGaswg>) => {
+    setHasUnsavedDadosChanges(true);
+    setDados((prev) => ({ ...prev, ...patch }));
+  };
 
   // Sincroniza logo caso mude externamente
   useEffect(() => {
@@ -467,22 +484,43 @@ export const ConfiguracoesView: React.FC = () => {
   });
 
   // 4. Notificações do Sistema da Adega
-  const [notificacoes, setNotificacoes] = useState({
-    notifWhatsapp: true,
-    notifSms: false,
-    alertaEstoqueBaixo: true,
-    alertaFechamentoCaixa: true,
-    relatorioDiarioEmail: true,
+  const [notificacoes, setNotificacoes] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`${STORAGE_KEY}_notificacoes`);
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return {
+      notifWhatsapp: true,
+      notifSms: false,
+      alertaEstoqueBaixo: true,
+      alertaFechamentoCaixa: true,
+      relatorioDiarioEmail: true,
+    };
   });
 
   // Salvar Dados
-  const handleSalvar = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSalvar = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setIsSavingConfig(true);
     try {
-      localStorage.setItem(`${STORAGE_KEY}_dados`, JSON.stringify(dados));
-      localStorage.setItem(`${STORAGE_KEY}_horarios`, JSON.stringify(horarios));
-      localStorage.setItem(`${STORAGE_KEY}_feriados`, JSON.stringify(feriados));
-      updateStoreConfig({
+      // Nunca guarda base64 gigante da logo dentro de _dados para evitar QuotaExceededError
+      const { logoUrl: _omitLogo, ...dadosLeves } = dados;
+      try {
+        localStorage.setItem(`${STORAGE_KEY}_dados`, JSON.stringify(dadosLeves));
+      } catch (errStorage) {
+        console.warn('[Storage _dados Warning]', errStorage);
+      }
+      try {
+        localStorage.setItem(`${STORAGE_KEY}_horarios`, JSON.stringify(horarios));
+      } catch {}
+      try {
+        localStorage.setItem(`${STORAGE_KEY}_feriados`, JSON.stringify(feriados));
+      } catch {}
+      try {
+        localStorage.setItem(`${STORAGE_KEY}_notificacoes`, JSON.stringify(notificacoes));
+      } catch {}
+
+      const result = await updateStoreConfig({
         name: dados.nome.trim() || activeStore.name,
         cnpj: dados.cnpj.trim(),
         phone: dados.telefone.trim(),
@@ -490,14 +528,23 @@ export const ConfiguracoesView: React.FC = () => {
         city: (dados.cidade || '').trim(),
         state: (dados.estado || '').trim().toUpperCase(),
       });
+
       if (dados.logoUrl) {
         updateSystemLogo(dados.logoUrl);
       }
-      setFeedback('Configurações da AdeGaswg salvas com sucesso!');
-      setTimeout(() => setFeedback(null), 3000);
+
+      setHasUnsavedDadosChanges(false);
+      setFeedback(
+        result.cloudSynced
+          ? 'Configurações da Adega salvas e sincronizadas no banco de dados!'
+          : 'Configurações da Adega salvas com sucesso!'
+      );
+      setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
       setFeedback('Erro ao salvar configurações.');
-      setTimeout(() => setFeedback(null), 3000);
+      setTimeout(() => setFeedback(null), 4000);
+    } finally {
+      setIsSavingConfig(false);
     }
   };
 
@@ -623,7 +670,7 @@ export const ConfiguracoesView: React.FC = () => {
                 <input
                   type="text"
                   value={dados.nome}
-                  onChange={(e) => setDados({ ...dados, nome: e.target.value })}
+                  onChange={(e) => updateDadosField({ nome: e.target.value })}
                   placeholder="AdeGaswg LTDA"
                   className="w-full bg-zinc-950 border border-zinc-800/90 rounded-lg px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-colors"
                 />
@@ -636,7 +683,7 @@ export const ConfiguracoesView: React.FC = () => {
                 <input
                   type="text"
                   value={dados.cnpj}
-                  onChange={(e) => setDados({ ...dados, cnpj: e.target.value })}
+                  onChange={(e) => updateDadosField({ cnpj: e.target.value })}
                   placeholder="00.000.000/0001-00"
                   className="w-full bg-zinc-950 border border-zinc-800/90 rounded-lg px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-colors font-mono"
                 />
@@ -652,7 +699,7 @@ export const ConfiguracoesView: React.FC = () => {
                 <input
                   type="text"
                   value={dados.telefone}
-                  onChange={(e) => setDados({ ...dados, telefone: e.target.value })}
+                  onChange={(e) => updateDadosField({ telefone: e.target.value })}
                   placeholder="(11) 99999-9999"
                   className="w-full bg-zinc-950 border border-zinc-800/90 rounded-lg px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-colors"
                 />
@@ -665,7 +712,7 @@ export const ConfiguracoesView: React.FC = () => {
                 <input
                   type="text"
                   value={dados.horarioFuncionamento}
-                  onChange={(e) => setDados({ ...dados, horarioFuncionamento: e.target.value })}
+                  onChange={(e) => updateDadosField({ horarioFuncionamento: e.target.value })}
                   placeholder="Seg a Dom: 10:00 - 02:00"
                   className="w-full bg-zinc-950 border border-zinc-800/90 rounded-lg px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-colors"
                 />
@@ -681,7 +728,7 @@ export const ConfiguracoesView: React.FC = () => {
                 <input
                   type="text"
                   value={dados.endereco}
-                  onChange={(e) => setDados({ ...dados, endereco: e.target.value })}
+                  onChange={(e) => updateDadosField({ endereco: e.target.value })}
                   placeholder="Ex: Rua Exemplo, 123 - Centro"
                   className="w-full bg-zinc-950 border border-zinc-800/90 rounded-lg px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-colors"
                 />
@@ -693,7 +740,7 @@ export const ConfiguracoesView: React.FC = () => {
                 <input
                   type="text"
                   value={dados.cidade || ''}
-                  onChange={(e) => setDados({ ...dados, cidade: e.target.value })}
+                  onChange={(e) => updateDadosField({ cidade: e.target.value })}
                   placeholder="Sua Cidade"
                   className="w-full bg-zinc-950 border border-zinc-800/90 rounded-lg px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-colors"
                 />
@@ -706,7 +753,7 @@ export const ConfiguracoesView: React.FC = () => {
                   type="text"
                   maxLength={2}
                   value={dados.estado || ''}
-                  onChange={(e) => setDados({ ...dados, estado: e.target.value.toUpperCase() })}
+                  onChange={(e) => updateDadosField({ estado: e.target.value.toUpperCase() })}
                   placeholder="UF"
                   className="w-full bg-zinc-950 border border-zinc-800/90 rounded-lg px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 transition-colors uppercase font-mono"
                 />
@@ -768,16 +815,27 @@ export const ConfiguracoesView: React.FC = () => {
             </div>
           </div>
 
-          {/* Botão de Salvar Verde */}
-          <div className="pt-2">
+          {/* Botão de Salvar Verde + Feedback Visível */}
+          <div className="pt-2 flex flex-wrap items-center gap-3">
             <button
               id="btn-salvar-configuracoes-gerais"
               type="submit"
-              className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold rounded-lg text-xs flex items-center gap-2 shadow-lg transition-all cursor-pointer active:scale-98"
+              disabled={isSavingConfig}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleSalvar();
+              }}
+              className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 font-bold rounded-lg text-xs flex items-center gap-2 shadow-lg transition-all cursor-pointer active:scale-95"
             >
               <Save className="w-4 h-4" />
-              <span>Salvar Configurações</span>
+              <span>{isSavingConfig ? 'Salvando...' : 'Salvar Configurações'}</span>
             </button>
+            {feedback && (
+              <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" />
+                {feedback}
+              </span>
+            )}
           </div>
         </form>
       )}
@@ -993,14 +1051,12 @@ export const ConfiguracoesView: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => {
-              setFeedback('Preferências de notificação da adega salvas com sucesso!');
-              setTimeout(() => setFeedback(null), 3000);
-            }}
-            className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold rounded-lg text-xs flex items-center gap-2 shadow-lg transition-all"
+            onClick={() => void handleSalvar()}
+            disabled={isSavingConfig}
+            className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 font-bold rounded-lg text-xs flex items-center gap-2 shadow-lg transition-all cursor-pointer"
           >
             <Save className="w-4 h-4" />
-            <span>Salvar Notificações</span>
+            <span>{isSavingConfig ? 'Salvando...' : 'Salvar Notificações'}</span>
           </button>
         </div>
       )}
@@ -1114,7 +1170,7 @@ export const ConfiguracoesView: React.FC = () => {
                     </div>
                     <div className="flex items-center justify-between text-[11px]">
                       <span className={isSelected ? 'text-amber-300/80 font-medium' : 'text-zinc-500'}>
-                        {allowedCount} de 14 liberados
+                        {allowedCount} de {SYSTEM_MODULES.length} liberados
                       </span>
                     </div>
                   </button>
@@ -1130,7 +1186,7 @@ export const ConfiguracoesView: React.FC = () => {
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider">
-                2. Funções do Menu Lateral (14 Módulos):
+                2. Funções do Menu Lateral ({SYSTEM_MODULES.length} Módulos):
               </label>
               <span className="text-[11px] text-zinc-500 hidden sm:inline">
                 Clique para alternar entre Liberado e Bloqueado

@@ -131,7 +131,7 @@ interface AdegaContextType {
   // Actions
   switchUserRole: (roleUser: User) => void;
   switchStore: (storeId: string) => void;
-  updateStoreConfig: (partial: Partial<Store>) => void;
+  updateStoreConfig: (partial: Partial<Store>) => Promise<{ success: boolean; cloudSynced: boolean; error?: string }>;
   completeSale: (
     items: CartItem[], 
     payment: PaymentDetails, 
@@ -476,6 +476,8 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       '(11) 3088-9900',
       '(11) 98765-4321',
       'Alameda Lorena, 1420 - Jardins',
+      'Alameda Lorena, 1420 - Jardins, São Paulo - SP',
+      'Alameda Lorena, 1420 - Jardins, São Paulo-SP',
       'Av. Paulista, 1500 - Bela Vista, São Paulo - SP',
     ]);
     const cleanVal = (v: any, fallback: string) => {
@@ -690,12 +692,11 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const updateSystemLogo = (logo: string) => {
     setSystemLogoState(logo);
     if (typeof window !== 'undefined') {
-      localStorage.setItem('adegaswg_system_logo', logo);
       try {
-        const savedConfig = localStorage.getItem('adegaswg_configuracoes_dados');
-        const parsed = savedConfig ? JSON.parse(savedConfig) : {};
-        localStorage.setItem('adegaswg_configuracoes_dados', JSON.stringify({ ...parsed, logoUrl: logo }));
-      } catch (e) {}
+        localStorage.setItem('adegaswg_system_logo', logo);
+      } catch (e) {
+        console.warn('[Storage Logo Warning]', e);
+      }
     }
 
     const sb = getSupabaseClient();
@@ -957,7 +958,9 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (!error && data && data.items && (data.items as any).logoUrl) {
             const cloudLogo = (data.items as any).logoUrl;
             setSystemLogoState(cloudLogo);
-            localStorage.setItem('adegaswg_system_logo', cloudLogo);
+            try {
+              localStorage.setItem('adegaswg_system_logo', cloudLogo);
+            } catch {}
           }
 
           const { data: storeRow, error: storeErr } = await sb.from('pedidos').select('items').eq('id', 'SYS_CONFIG_STORE').maybeSingle();
@@ -1579,13 +1582,58 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const updateStoreConfig = (partial: Partial<Store>) => {
-    setActiveStore((prev) => {
-      const updated: Store = { ...prev, ...partial };
-      setStores((all) => all.map((s) => (s.id === updated.id ? updated : s)));
-      syncSystemConfigToSupabase('SYS_CONFIG_STORE', updated);
-      return updated;
-    });
+  const updateStoreConfig = async (
+    partial: Partial<Store>
+  ): Promise<{ success: boolean; cloudSynced: boolean; error?: string }> => {
+    const updated: Store = { ...activeStore, ...partial };
+    setActiveStore(updated);
+    setStores((all) => all.map((s) => (s.id === updated.id ? updated : s)));
+
+    if (typeof window !== 'undefined') {
+      try {
+        const prevDados = JSON.parse(localStorage.getItem('adegaswg_configuracoes_dados') || '{}');
+        const { logoUrl: _ignoreLogo, ...cleanPrev } = prevDados || {};
+        localStorage.setItem(
+          'adegaswg_configuracoes_dados',
+          JSON.stringify({
+            ...cleanPrev,
+            nome: updated.name,
+            cnpj: updated.cnpj,
+            telefone: updated.phone,
+            endereco: updated.address,
+            cidade: updated.city,
+            estado: updated.state,
+          })
+        );
+      } catch (e) {
+        console.warn('[Storage Store Warning]', e);
+      }
+    }
+
+    let cloudSynced = false;
+    let errorMsg: string | undefined;
+    const sb = getSupabaseClient();
+    if (sb) {
+      try {
+        const { error } = await sb.from('pedidos').upsert({
+          id: 'SYS_CONFIG_STORE',
+          payment_method: 'SYSTEM',
+          status: 'SYSTEM_CONFIG',
+          items: updated,
+        });
+        if (error) {
+          errorMsg = error.message;
+          console.warn('[Supabase Store Sync Error]', error.message);
+        } else {
+          cloudSynced = true;
+        }
+      } catch (err: any) {
+        errorMsg = err?.message || 'Erro de rede';
+      }
+    }
+
+    setNotifications((prev) => [`Dados da Adega "${updated.name}" salvos com sucesso.`, ...prev]);
+    return { success: true, cloudSynced, error: errorMsg };
   };
 
   // Helper compartilhado para persistir alterações de estoque no Supabase / API local

@@ -10,7 +10,7 @@ interface SupabaseConfigModalProps {
 }
 
 export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen, onClose }) => {
-  const { products, orders, users, customers, tables, comandas } = useAdega();
+  const { products, orders, users, customers, tables, comandas, activeStore, smartCombos } = useAdega();
   const [status, setStatus] = useState<{
     configured: boolean;
     connected: boolean;
@@ -182,6 +182,24 @@ export const SupabaseConfigModal: React.FC<SupabaseConfigModalProps> = ({ isOpen
             }));
             const { error: cErr } = await sb.from('clientes').upsert(formattedCustomers);
             if (!cErr) cCount = formattedCustomers.length;
+          }
+
+          if (activeStore) {
+            await sb.from('pedidos').upsert({
+              id: 'SYS_CONFIG_STORE',
+              payment_method: 'SYSTEM',
+              status: 'SYSTEM_CONFIG',
+              items: activeStore,
+            });
+          }
+
+          if (smartCombos && smartCombos.length > 0) {
+            await sb.from('pedidos').upsert({
+              id: 'SYS_CONFIG_SMART_COMBOS',
+              payment_method: 'SYSTEM',
+              status: 'SYSTEM_CONFIG',
+              items: smartCombos,
+            });
           }
 
           syncedSuccess = true;
