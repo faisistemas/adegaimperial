@@ -525,7 +525,24 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return INITIAL_STORES[0];
   });
   const [products, setProducts] = useState<Product[]>(() => loadFromStorage(STORAGE_KEYS.PRODUCTS, INITIAL_PRODUCTS));
-  const [tables, setTables] = useState<Table[]>(() => loadFromStorage(STORAGE_KEYS.TABLES, INITIAL_TABLES));
+  const [tables, setTables] = useState<Table[]>(() => {
+    const loaded = loadFromStorage(STORAGE_KEYS.TABLES, INITIAL_TABLES);
+    if (!Array.isArray(loaded) || loaded.length === 0) return INITIAL_TABLES;
+    const hasBalcao = loaded.some((t) => t.sector === 'BALCAO_VIP');
+    if (!hasBalcao) {
+      return loaded.map((t) => {
+        if (t.number >= 7 && t.number <= 9 && t.status === 'FREE' && (!t.items || t.items.length === 0)) {
+          return {
+            ...t,
+            sector: 'BALCAO_VIP',
+            name: `Mesa ${String(t.number).padStart(2, '0')} - Balcão VIP`,
+          };
+        }
+        return t;
+      });
+    }
+    return loaded;
+  });
   const [customers, setCustomers] = useState<Customer[]>(() => {
     const loaded = loadFromStorage(STORAGE_KEYS.CUSTOMERS, INITIAL_CUSTOMERS);
     return (loaded || []).filter(c => !['cust-1', 'cust-2', 'cust-3', 'cust-4'].includes(c.id));
@@ -3870,42 +3887,64 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const horaAbertura = origem.openedAt || new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
     if (destino.status === 'FREE') {
-      // Transferência para mesa livre
-      updateTable(destinoMesaId, {
-        status: 'OCCUPIED',
-        totalAmount: valorTransferido,
-        items: itensTransferidos,
-        customerName: clienteTransferido,
-        waiterName: atendenteTransferido,
-        guestsCount: hospedes,
-        openedAt: horaAbertura,
-        couvertPorPessoa: origem.couvertPorPessoa,
-        consumacaoMinima: origem.consumacaoMinima,
-      });
-      updateTable(origemMesaId, {
-        status: 'FREE',
-        totalAmount: 0,
-        items: [],
-        customerName: undefined,
-        guestsCount: 0,
-        openedAt: undefined,
-      });
+      // Transferência para mesa livre (atualização atômica de origem e destino)
+      setTables((prev) =>
+        prev.map((t) => {
+          if (t.id === destinoMesaId) {
+            return {
+              ...t,
+              status: 'OCCUPIED',
+              totalAmount: valorTransferido,
+              items: itensTransferidos,
+              customerName: clienteTransferido,
+              waiterName: atendenteTransferido,
+              guestsCount: hospedes,
+              openedAt: horaAbertura,
+              couvertPorPessoa: origem.couvertPorPessoa,
+              consumacaoMinima: origem.consumacaoMinima,
+            };
+          }
+          if (t.id === origemMesaId) {
+            return {
+              ...t,
+              status: 'FREE',
+              totalAmount: 0,
+              items: [],
+              customerName: undefined,
+              guestsCount: 0,
+              openedAt: undefined,
+            };
+          }
+          return t;
+        })
+      );
     } else {
-      // Destino já ocupada: mescla comanda
-      updateTable(destinoMesaId, {
-        status: 'OCCUPIED',
-        totalAmount: (destino.totalAmount || 0) + valorTransferido,
-        items: [...(destino.items || []), ...itensTransferidos],
-        guestsCount: (destino.guestsCount || 1) + hospedes,
-      });
-      updateTable(origemMesaId, {
-        status: 'FREE',
-        totalAmount: 0,
-        items: [],
-        customerName: undefined,
-        guestsCount: 0,
-        openedAt: undefined,
-      });
+      // Destino já ocupada: mescla comanda (atualização atômica)
+      setTables((prev) =>
+        prev.map((t) => {
+          if (t.id === destinoMesaId) {
+            return {
+              ...t,
+              status: 'OCCUPIED',
+              totalAmount: (t.totalAmount || 0) + valorTransferido,
+              items: [...(t.items || []), ...itensTransferidos],
+              guestsCount: (t.guestsCount || 1) + hospedes,
+            };
+          }
+          if (t.id === origemMesaId) {
+            return {
+              ...t,
+              status: 'FREE',
+              totalAmount: 0,
+              items: [],
+              customerName: undefined,
+              guestsCount: 0,
+              openedAt: undefined,
+            };
+          }
+          return t;
+        })
+      );
     }
 
     const msg = `Comanda da Mesa 0${origem.number} transferida com sucesso para a Mesa 0${destino.number} (Total R$ ${(valorTransferido ?? 0).toFixed(2)})!`;

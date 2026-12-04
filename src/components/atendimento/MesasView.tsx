@@ -371,13 +371,14 @@ export const MesasView: React.FC = () => {
     }, 500);
   };
 
-  const handleDrop = (targetTableId: number) => {
-    if (!draggedTableId || draggedTableId === targetTableId) {
+  const handleDrop = (targetTableId: number, explicitSourceId?: number) => {
+    const sourceId = explicitSourceId && explicitSourceId > 0 ? explicitSourceId : draggedTableId;
+    if (!sourceId || sourceId === targetTableId) {
       setDraggedTableId(null);
       setDragOverTableId(null);
       return;
     }
-    triggerSmoothTransfer(draggedTableId, targetTableId);
+    triggerSmoothTransfer(sourceId, targetTableId);
   };
 
   const filteredTables = (selectedSector === 'ALL'
@@ -464,7 +465,7 @@ export const MesasView: React.FC = () => {
           ))}
         </div>
 
-        <div className="hidden lg:flex items-center gap-1.5 text-xs text-amber-300/90 bg-amber-500/10 px-3 py-1 rounded-xl border border-amber-500/20">
+        <div className="flex items-center gap-1.5 text-xs text-amber-300/90 bg-amber-500/10 px-3 py-1 rounded-xl border border-amber-500/20">
           <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span>Arraste uma mesa ocupada sobre outra para transferir a comanda</span>
         </div>
@@ -533,7 +534,7 @@ export const MesasView: React.FC = () => {
           {(filteredTables || []).map((table) => {
             const badge = getStatusBadge(table.status);
             const isSelected = selectedTable?.id === table.id;
-            const isDraggable = table.status !== 'FREE' && (table.items?.length || 0) > 0;
+            const isDraggable = table.status === 'OCCUPIED' || table.status === 'BILL_REQUESTED' || (table.items?.length || 0) > 0;
             const isSource = draggedTableId === table.id;
             const isValidDropTarget = Boolean(draggedTableId && draggedTableId !== table.id);
             const isTarget = dragOverTableId === table.id;
@@ -567,14 +568,14 @@ export const MesasView: React.FC = () => {
             }
 
             return (
-              <motion.div
+              <div
                 key={table.id}
-                layout
-                initial={{ opacity: 0, scale: 0.96 }}
-                animate={{ opacity: 1, scale: isTarget ? 1.04 : isSource ? 0.95 : 1 }}
-                transition={{ duration: 0.18 }}
                 draggable={isDraggable}
                 onDragStart={(e) => {
+                  if (!isDraggable) {
+                    e.preventDefault();
+                    return;
+                  }
                   e.dataTransfer.setData('text/plain', String(table.id));
                   e.dataTransfer.effectAllowed = 'move';
                   setDraggedTableId(table.id);
@@ -590,17 +591,27 @@ export const MesasView: React.FC = () => {
                     setDragOverTableId(table.id);
                   }
                 }}
-                onDragLeave={() => {
+                onDragLeave={(e) => {
+                  if (e.currentTarget.contains(e.relatedTarget as Node)) return;
                   if (dragOverTableId === table.id) {
                     setDragOverTableId(null);
                   }
                 }}
                 onDrop={(e) => {
                   e.preventDefault();
-                  handleDrop(table.id);
+                  e.stopPropagation();
+                  const dtId = Number(e.dataTransfer.getData('text/plain'));
+                  handleDrop(table.id, Number.isFinite(dtId) && dtId > 0 ? dtId : undefined);
                 }}
+                className="h-full"
+              >
+              <motion.div
+                layout
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: isTarget ? 1.04 : isSource ? 0.95 : 1 }}
+                transition={{ duration: 0.18 }}
                 onClick={() => handleSelectTable(table)}
-                className={`relative p-4 sm:p-5 rounded-2xl border text-left cursor-pointer transition-all flex flex-col justify-between space-y-4 hover:shadow-xl ${cardBgAndBorder}`}
+                className={`relative h-full p-4 sm:p-5 rounded-2xl border text-left cursor-pointer transition-all flex flex-col justify-between space-y-4 hover:shadow-xl ${cardBgAndBorder}`}
               >
                 {/* Visual Badges de Drop Válido e Alvo Hover */}
                 {isTarget && draggedTableObj && (
@@ -781,6 +792,7 @@ export const MesasView: React.FC = () => {
                   </div>
                 )}
               </motion.div>
+              </div>
             );
           })}
         </div>
@@ -818,7 +830,7 @@ export const MesasView: React.FC = () => {
                   {(setorTables || []).map((table) => {
                     const badge = getStatusBadge(table.status);
                     const isSelected = selectedTable?.id === table.id;
-                    const isDraggable = table.status !== 'FREE' && (table.items?.length || 0) > 0;
+                    const isDraggable = table.status === 'OCCUPIED' || table.status === 'BILL_REQUESTED' || (table.items?.length || 0) > 0;
                     const isSource = draggedTableId === table.id;
                     const isValidDropTarget = Boolean(draggedTableId && draggedTableId !== table.id);
                     const isTarget = dragOverTableId === table.id;
@@ -851,13 +863,14 @@ export const MesasView: React.FC = () => {
                     }
 
                     return (
-                      <motion.div
+                      <div
                         key={table.id}
-                        layout
-                        initial={{ opacity: 0, y: 10 }}
-                        animate={{ opacity: 1, y: 0, scale: isTarget ? 1.03 : isSource ? 0.95 : 1 }}
                         draggable={isDraggable}
                         onDragStart={(e) => {
+                          if (!isDraggable) {
+                            e.preventDefault();
+                            return;
+                          }
                           e.dataTransfer.setData('text/plain', String(table.id));
                           e.dataTransfer.effectAllowed = 'move';
                           setDraggedTableId(table.id);
@@ -873,15 +886,24 @@ export const MesasView: React.FC = () => {
                             setDragOverTableId(table.id);
                           }
                         }}
-                        onDragLeave={() => {
+                        onDragLeave={(e) => {
+                          if (e.currentTarget.contains(e.relatedTarget as Node)) return;
                           if (dragOverTableId === table.id) setDragOverTableId(null);
                         }}
                         onDrop={(e) => {
                           e.preventDefault();
-                          handleDrop(table.id);
+                          e.stopPropagation();
+                          const dtId = Number(e.dataTransfer.getData('text/plain'));
+                          handleDrop(table.id, Number.isFinite(dtId) && dtId > 0 ? dtId : undefined);
                         }}
+                        className="h-full"
+                      >
+                      <motion.div
+                        layout
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0, scale: isTarget ? 1.03 : isSource ? 0.95 : 1 }}
                         onClick={() => handleSelectTable(table)}
-                        className={`relative p-4 rounded-2xl border text-left cursor-pointer transition-all space-y-3 ${cardBgAndBorder}`}
+                        className={`relative h-full p-4 rounded-2xl border text-left cursor-pointer transition-all space-y-3 ${cardBgAndBorder}`}
                       >
                         {/* Target Hover Banner */}
                         {isTarget && draggedTableObj && (
@@ -943,6 +965,7 @@ export const MesasView: React.FC = () => {
                           <p className="text-[11px] text-zinc-600 text-center py-2 italic">Mesa disponível no {getSectorLabel(resolveTableSector(table))}</p>
                         )}
                       </motion.div>
+                      </div>
                     );
                   })}
                 </div>

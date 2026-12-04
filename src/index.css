@@ -113,6 +113,14 @@ html, body, #root, button, a, label, span, p, h1, h2, h3, h4, h5, h6, td, th, di
   user-select: text !important;
 }
 
+/* Exempt active HTML5 draggable cards so dragging transfers tables instead of selecting text */
+[draggable="true"],
+[draggable="true"] * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-user-drag: element;
+}
+
 /* Prevent tall centered modals from clipping top/bottom on compact phones or 1366x768 notebooks */
 .fixed.inset-0.flex.items-center.justify-center {
   overflow-y: auto;
