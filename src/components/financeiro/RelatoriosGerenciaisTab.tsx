@@ -6,10 +6,17 @@ import {
   ShoppingBag, Search, Filter, CreditCard
 } from 'lucide-react';
 import { useAdega } from '../../context/AdegaContext';
+import {
+  calculateSalesFinancialSummary,
+  getOrderLocalDateKey,
+  getOrderReturnSummary,
+} from '../../utils/salesFinancials';
+import { parseOrderDateTime } from '../../utils/thermalPrinter';
 
 export const RelatoriosGerenciaisTab: React.FC = () => {
   const { 
     orders, 
+    devolucoesVendas,
     products, 
     contasPagar, 
     curvaAbcItens, 
@@ -19,40 +26,69 @@ export const RelatoriosGerenciaisTab: React.FC = () => {
   const [periodo, setPeriodo] = useState<'HOJE' | 'SEMANA' | 'MES' | 'ANO'>('MES');
   const [tipoRelatorio, setTipoRelatorio] = useState<'VENDAS_PERIODO' | 'DRE' | 'CURVA_ABC' | 'COLABORADORES'>('VENDAS_PERIODO');
 
-  // Filtros de Data para Relatório de Vendas por Período
-  const [dataInicio, setDataInicio] = useState<string>('2026-09-01');
-  const [dataFim, setDataFim] = useState<string>('2026-09-30');
+  // Filtros de Data para Relatório de Vendas por Período (mês atual como padrão)
+  const [dataInicio, setDataInicio] = useState<string>(() => {
+    const agora = new Date();
+    return new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().split('T')[0];
+  });
+  const [dataFim, setDataFim] = useState<string>(() => {
+    const agora = new Date();
+    return new Date(agora.getFullYear(), agora.getMonth() + 1, 0).toISOString().split('T')[0];
+  });
   const [formaPagamentoFiltro, setFormaPagamentoFiltro] = useState<string>('TODAS');
 
-  // Cálculo da DRE Consolidada
-  const receitaBruta = 84520.00;
-  const deducoesImpostos = receitaBruta * 0.065; // ~6.5% Simples Nacional
-  const receitaLiquida = receitaBruta - deducoesImpostos;
-  const cmv = receitaBruta * 0.48; // 48% CMV médio de adega
+  // Resumo líquido global para DRE Gerencial
+  const globalSummary = useMemo(
+    () => calculateSalesFinancialSummary(orders, devolucoesVendas),
+    [orders, devolucoesVendas]
+  );
+  const receitaBruta = globalSummary.totalBrutoVendas;
+  const totalDevolucoesDre = globalSummary.totalDevolucoes;
+  const receitaAposDevolucoes = globalSummary.totalLiquidoVendas;
+  const deducoesImpostos = Number((receitaAposDevolucoes * 0.065).toFixed(2));
+  const receitaLiquida = Math.max(0, receitaAposDevolucoes - deducoesImpostos);
+  const cmv = Number((receitaAposDevolucoes * 0.42).toFixed(2));
   const lucroBruto = receitaLiquida - cmv;
   const despesasOperacionais = contasPagar
     .filter((c) => c.status === 'PAGO' || c.status === 'PENDENTE')
-    .reduce((acc, c) => acc + c.valorNominal, 0) || 16400.00;
+    .reduce((acc, c) => acc + c.valorNominal, 0);
   const lucroLiquido = lucroBruto - despesasOperacionais;
-  const margemLiquidaPct = ((lucroLiquido / receitaBruta) * 100).toFixed(1);
+  const margemLiquidaPct = receitaAposDevolucoes > 0 ? ((lucroLiquido / receitaAposDevolucoes) * 100).toFixed(1) : '0.0';
 
-  // Filtragem de vendas por período e forma de pagamento
+  const normalizePaymentMethod = (method?: string) => {
+    const m = (method || '').toUpperCase();
+    if (m === 'CASH' || m === 'DINHEIRO') return 'DINHEIRO';
+    if (m === 'CREDIT_CARD' || m === 'TEF_CREDITO') return 'TEF_CREDITO';
+    if (m === 'DEBIT_CARD' || m === 'TEF_DEBITO') return 'TEF_DEBITO';
+    return m;
+  };
+
+  // Filtragem de vendas por período e forma de pagamento (excluindo canceladas)
   const vendasFiltradas = useMemo(() => {
     return (orders || []).filter((ord) => {
-      // Data do pedido (createdAt costuma estar em "YYYY-MM-DD" ou formato parseável)
-      const dataStr = ord.createdAt?.split(' ')[0] || '';
+      if (!ord || ord.id?.startsWith('SYS_CONFIG_') || ord.status === 'CANCELLED') return false;
+      const dataStr = getOrderLocalDateKey(ord.createdAt);
       if (dataInicio && dataStr && dataStr < dataInicio) return false;
       if (dataFim && dataStr && dataStr > dataFim) return false;
-      if (formaPagamentoFiltro !== 'TODAS' && ord.paymentMethod !== formaPagamentoFiltro) return false;
+      const ordPayment = normalizePaymentMethod(ord.payment?.method || (ord as any).paymentMethod);
+      if (formaPagamentoFiltro !== 'TODAS' && ordPayment !== normalizePaymentMethod(formaPagamentoFiltro)) return false;
       return true;
     });
   }, [orders, dataInicio, dataFim, formaPagamentoFiltro]);
 
-  // Contadores e Totais do Relatório de Vendas
-  const totalVendasContador = vendasFiltradas.length;
-  const totalGeralFaturado = vendasFiltradas.reduce((acc, v) => acc + (v.total || 0), 0);
+  // Contadores e Totais Líquidos do Relatório de Vendas (Vendas - Devoluções)
+  const periodSummary = useMemo(
+    () => calculateSalesFinancialSummary(vendasFiltradas, devolucoesVendas),
+    [vendasFiltradas, devolucoesVendas]
+  );
+  const totalVendasContador = periodSummary.pedidosComSaldoCount;
+  const totalBrutoFaturado = periodSummary.totalBrutoVendas;
+  const totalDevolvidoPeriodo = periodSummary.totalDevolucoes;
+  const totalGeralFaturado = periodSummary.totalLiquidoVendas;
   const totalItensVendidos = vendasFiltradas.reduce((acc, v) => {
-    return acc + (v.items?.reduce((iAcc, item) => iAcc + (item.quantity || 1), 0) || 0);
+    const ordSum = getOrderReturnSummary(v, devolucoesVendas);
+    const totalOrdQty = v.items?.reduce((iAcc, item) => iAcc + (item.quantity || 1), 0) || 0;
+    return acc + Math.max(0, totalOrdQty - ordSum.returnedItemsQty);
   }, 0);
 
   const handleExportarRelatorio = () => {
@@ -244,11 +280,13 @@ export const RelatoriosGerenciaisTab: React.FC = () => {
             </div>
 
             <div className="bg-zinc-900/80 border border-zinc-800 rounded-2xl p-4">
-              <span className="text-[11px] font-medium text-zinc-400 uppercase tracking-wider block">Total Geral Faturado</span>
+              <span className="text-[11px] font-medium text-zinc-400 uppercase tracking-wider block">Total Líquido Faturado</span>
               <span className="text-2xl font-bold font-mono text-emerald-400 block mt-1">
                 R$ {totalGeralFaturado.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
               </span>
-              <span className="text-[10px] text-emerald-500 block mt-0.5">receita líquida confirmada</span>
+              <span className="text-[10px] text-zinc-400 block mt-0.5">
+                Bruto R$ {totalBrutoFaturado.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} − Devoluções R$ {totalDevolvidoPeriodo.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+              </span>
             </div>
           </div>
 
@@ -286,19 +324,24 @@ export const RelatoriosGerenciaisTab: React.FC = () => {
                       </td>
                     </tr>
                   ) : (
-                    vendasFiltradas.map((ord) => (
+                    vendasFiltradas.map((ord) => {
+                      const ordReturn = getOrderReturnSummary(ord, devolucoesVendas);
+                      const { dateStr, timeStr } = parseOrderDateTime(ord.createdAt);
+                      const paymentLabel = ord.payment?.method || (ord as any).paymentMethod || 'OUTRO';
+                      const channelLabel = ord.orderType || (ord as any).channel || 'PDV';
+                      return (
                       <tr key={ord.id} className="hover:bg-zinc-800/30 transition-colors">
                         <td className="py-3.5 px-4 font-mono font-bold text-amber-400">
                           {ord.code}
                         </td>
                         <td className="py-3.5 px-4 text-zinc-400 whitespace-nowrap text-[11px]">
-                          {ord.createdAt}
+                          {dateStr} {timeStr}
                         </td>
                         <td className="py-3.5 px-4">
                           <div className="font-semibold text-zinc-200">
                             {ord.customerName || 'Consumidor Final'}
                           </div>
-                          <div className="text-[10px] text-zinc-500 uppercase">{ord.channel || 'PDV'}</div>
+                          <div className="text-[10px] text-zinc-500 uppercase">{channelLabel}</div>
                         </td>
                         <td className="py-3.5 px-4">
                           <div className="space-y-1 max-w-md">
@@ -321,14 +364,26 @@ export const RelatoriosGerenciaisTab: React.FC = () => {
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 text-zinc-300 border border-zinc-700">
-                            {ord.paymentMethod}
+                            {paymentLabel}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-right font-mono font-bold text-emerald-400 text-sm whitespace-nowrap">
-                          R$ {(ord.total || 0).toFixed(2)}
+                        <td className="py-3.5 px-4 text-right font-mono font-bold text-sm whitespace-nowrap">
+                          {ordReturn.returnedTotal > 0 ? (
+                            <div>
+                              <span className={ordReturn.netTotal <= 0 ? 'text-red-400' : 'text-amber-300'}>
+                                R$ {ordReturn.netTotal.toFixed(2)}
+                              </span>
+                              <span className="text-[10px] text-red-400 block">
+                                (-R$ {ordReturn.returnedTotal.toFixed(2)} dev.)
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-emerald-400">R$ {(ord.total || 0).toFixed(2)}</span>
+                          )}
                         </td>
                       </tr>
-                    ))
+                    );
+                    })
                   )}
                 </tbody>
               </table>
@@ -411,8 +466,15 @@ export const RelatoriosGerenciaisTab: React.FC = () => {
                 <span className="font-bold text-zinc-100">R$ {receitaBruta.toFixed(2)}</span>
               </div>
 
+              {totalDevolucoesDre > 0 && (
+                <div className="flex justify-between p-2.5 bg-zinc-950/60 rounded-xl text-red-400 pl-6">
+                  <span>(-) Devoluções e Estornos de Vendas</span>
+                  <span>- R$ {totalDevolucoesDre.toFixed(2)}</span>
+                </div>
+              )}
+
               <div className="flex justify-between p-2.5 bg-zinc-950/60 rounded-xl text-rose-400/90 pl-6">
-                <span>(-) Impostos e Deduções sobre Vendas (Simples Nacional 6.5%)</span>
+                <span>(-) Impostos sobre Receita Líquida de Devoluções (Simples Nacional 6.5%)</span>
                 <span>- R$ {deducoesImpostos.toFixed(2)}</span>
               </div>
 

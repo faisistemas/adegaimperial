@@ -37,6 +37,7 @@ export const CombosView: React.FC = () => {
     deleteSmartCombo,
     products,
     orders,
+    devolucoesVendas,
     movimentacoesEstoque,
   } = useAdega();
 
@@ -249,8 +250,8 @@ export const CombosView: React.FC = () => {
   }, [smartCombos]);
 
   const reportMetrics = useMemo(
-    () => aggregateSmartComboReports(smartCombos, orders, products),
-    [smartCombos, orders, products]
+    () => aggregateSmartComboReports(smartCombos, orders, products, devolucoesVendas),
+    [smartCombos, orders, products, devolucoesVendas]
   );
 
   const comboMovements = useMemo(

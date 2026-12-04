@@ -1,5 +1,6 @@
 import {
   ComboAdjustmentRule,
+  DevolucaoVenda,
   Order,
   Product,
   SmartCombo,
@@ -339,7 +340,8 @@ export interface SmartComboReportMetrics {
 export function aggregateSmartComboReports(
   combos: SmartCombo[],
   orders: Order[],
-  _products: Product[]
+  _products: Product[],
+  allReturns: DevolucaoVenda[] = []
 ): SmartComboReportMetrics {
   const comboMap = new Map<string, SmartComboReportMetrics['byCombo'][number]>();
   combos.forEach((c) => {
@@ -369,12 +371,31 @@ export function aggregateSmartComboReports(
 
   (orders || []).forEach((order) => {
     if (!order || order.status === 'CANCELLED') return;
+    const orderReturns = (order.devolucoes && order.devolucoes.length > 0)
+      ? order.devolucoes
+      : (allReturns || []).filter((d) => d.orderId === order.id);
+    const returnedQtyByComboProdId = new Map<string, number>();
+    orderReturns.forEach((dev) => {
+      (dev.itens || []).forEach((it) => {
+        returnedQtyByComboProdId.set(
+          it.produtoId,
+          (returnedQtyByComboProdId.get(it.produtoId) || 0) + (Number(it.quantidade) || 0)
+        );
+      });
+    });
+
     (order.items || []).forEach((item) => {
       const sel = item.comboSelection;
       if (!sel) return;
 
-      const qty = Math.max(1, Number(item.quantity) || 1);
-      const rev = Number(item.totalPrice ?? (item.unitPrice * qty)) || 0;
+      const rawQty = Math.max(1, Number(item.quantity) || 1);
+      const returnedQty = Math.min(rawQty, returnedQtyByComboProdId.get(item.product?.id || '') || 0);
+      if (order.status === 'DEVOLVIDO_TOTAL' && returnedQty === 0) return;
+      const qty = Math.max(0, rawQty - returnedQty);
+      if (qty <= 0) return;
+
+      const unitPriceVal = Number(item.unitPrice) || ((Number(item.totalPrice) || 0) / rawQty);
+      const rev = Number((unitPriceVal * qty).toFixed(2));
       const cost = (Number(sel.totalCost) || 0) * qty;
       const adj = (Number(sel.adjustmentTotal) || 0) * qty;
       const ext = (Number(sel.extrasTotal) || 0) * qty;

@@ -244,6 +244,7 @@ async function startServer() {
           operatorName: row.operator_name || 'Operador',
           nfceKey: row.nfce_key,
           nfceProtocol: row.nfce_protocol || undefined,
+          devolucoes: Array.isArray(paymentDetails.devolucoes) ? paymentDetails.devolucoes : undefined,
         };
       });
 
@@ -397,6 +398,50 @@ async function startServer() {
       return res.json({ success: true, order: data });
     } catch (err: any) {
       console.error('[API Orders Error]', err);
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Proxy: Persistir Devolução de Venda no Supabase (status + histórico de devoluções)
+  app.post('/api/orders/return', async (req: Request, res: Response) => {
+    const supabase = getSupabaseServerClient();
+    if (!supabase) {
+      return res.status(200).json({ savedLocal: true });
+    }
+
+    try {
+      const { orderId, status, paymentDetails, devolucoes } = req.body || {};
+      if (!orderId || !status) {
+        return res.status(400).json({ error: 'orderId e status são obrigatórios.' });
+      }
+
+      const { error: orderErr } = await supabase
+        .from('pedidos')
+        .update({
+          status,
+          payment_details: paymentDetails || null,
+        })
+        .eq('id', orderId);
+
+      if (orderErr) {
+        console.warn('[Supabase Return Order Update Error]', orderErr.message);
+      }
+
+      if (Array.isArray(devolucoes)) {
+        const { error: devErr } = await supabase.from('pedidos').upsert({
+          id: 'SYS_CONFIG_DEVOLUCOES',
+          payment_method: 'SYSTEM',
+          status: 'SYSTEM_CONFIG',
+          items: devolucoes,
+        });
+        if (devErr) {
+          console.warn('[Supabase Return List Upsert Error]', devErr.message);
+        }
+      }
+
+      return res.json({ success: true });
+    } catch (err: any) {
+      console.error('[API Orders Return Error]', err);
       return res.status(500).json({ error: err.message });
     }
   });

@@ -5,23 +5,46 @@ import {
   Calendar, Layers, ShieldCheck, ChevronRight
 } from 'lucide-react';
 import { useAdega } from '../../context/AdegaContext';
+import { calculateSalesFinancialSummary } from '../../utils/salesFinancials';
+import { parseOrderTimestamp } from '../../utils/thermalPrinter';
 
 export const DashboardView: React.FC = () => {
-  const { orders, activeStore, products } = useAdega();
+  const { orders, devolucoesVendas } = useAdega();
   const [period, setPeriod] = useState<'HOJE' | 'SEMANA' | 'MES'>('MES');
 
-  // Métricas calculadas dinamicamente com base nas vendas reais do sistema
-  const completedOrders = (orders || []).filter(o => o.status === 'COMPLETED');
-  const totalRevenue = completedOrders.reduce((acc, o) => acc + (o.total || 0), 0);
+  // Filtra pedidos por período usando parser robusto (DD/MM/YYYY e ISO) e contabiliza apenas não-cancelados
+  const periodOrders = (orders || []).filter((o) => {
+    if (!o || o.status === 'CANCELLED' || o.id?.startsWith('SYS_CONFIG_')) return false;
+    const ts = parseOrderTimestamp(o.createdAt);
+    if (!ts) return true;
+    const now = new Date();
+    if (period === 'HOJE') {
+      const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      return ts >= startToday;
+    }
+    if (period === 'SEMANA') {
+      const startWeek = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      return ts >= startWeek;
+    }
+    const startMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    return ts >= startMonth;
+  });
+
+  // Total Líquido de Vendas = Total de Vendas - Total de Devoluções
+  const summary = calculateSalesFinancialSummary(periodOrders, devolucoesVendas);
+  const grossRevenue = summary.totalBrutoVendas;
+  const totalReturns = summary.totalDevolucoes;
+  const totalRevenue = summary.totalLiquidoVendas;
   const cpvCost = totalRevenue * 0.42;
   const taxesSimples = totalRevenue * 0.04;
   const operationalExpenses = 0;
   const netProfit = Math.max(0, totalRevenue - cpvCost - taxesSimples - operationalExpenses);
   const netMarginPercent = totalRevenue > 0 ? ((netProfit / totalRevenue) * 100).toFixed(1) : '0.0';
 
-  const totalClients = completedOrders.length;
-  const averageTicket = totalClients > 0 ? (totalRevenue / totalClients) : 0;
-  const doseExtraProfit = completedOrders.reduce((acc, o) => {
+  const totalClients = summary.pedidosComSaldoCount;
+  const averageTicket = summary.ticketMedioLiquido;
+  const doseExtraProfit = periodOrders.reduce((acc, o) => {
+    if (o.status === 'DEVOLVIDO_TOTAL') return acc;
     const doseItems = (o.items || []).filter(it => it.isDose);
     return acc + doseItems.reduce((sum, it) => sum + (it.totalPrice || 0), 0);
   }, 0);
@@ -74,7 +97,7 @@ export const DashboardView: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800 space-y-1">
           <div className="flex items-center justify-between text-zinc-400 text-xs">
-            <span>Faturamento Bruto</span>
+            <span>Faturamento Líquido</span>
             <DollarSign className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-2xl font-bold text-zinc-100 font-mono">
@@ -82,7 +105,9 @@ export const DashboardView: React.FC = () => {
           </div>
           <div className="flex items-center gap-1 text-[11px] text-emerald-400">
             <TrendingUp className="w-3.5 h-3.5" />
-            <span>+18.4% vs período anterior</span>
+            <span>
+              Bruto R$ {grossRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} − Dev. R$ {totalReturns.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            </span>
           </div>
         </div>
 
@@ -141,10 +166,22 @@ export const DashboardView: React.FC = () => {
 
           <div className="space-y-2 text-xs">
             <div className="flex justify-between items-center p-2 rounded-lg bg-zinc-950 font-semibold">
-              <span className="text-zinc-200">(+) Faturamento Bruto de Bebidas:</span>
+              <span className="text-zinc-200">(+) Faturamento Bruto de Vendas:</span>
               <span className="font-mono text-zinc-100">
-                R$ {totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                R$ {grossRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
               </span>
+            </div>
+
+            {totalReturns > 0 && (
+              <div className="flex justify-between items-center p-2 rounded-lg text-red-400">
+                <span>(-) Devoluções e Estornos de Vendas:</span>
+                <span className="font-mono">- R$ {totalReturns.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+              </div>
+            )}
+
+            <div className="flex justify-between items-center p-2 rounded-lg bg-zinc-950/80 font-semibold text-emerald-300">
+              <span>(=) Faturamento Líquido de Vendas:</span>
+              <span className="font-mono">R$ {totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
             </div>
 
             <div className="flex justify-between items-center p-2 rounded-lg text-rose-400">

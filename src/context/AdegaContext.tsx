@@ -8,6 +8,7 @@ import {
 import { getSupabaseClient } from '../lib/supabase';
 import { getUnitsPerPackage } from '../utils/packaging';
 import { parseOrderTimestamp } from '../utils/thermalPrinter';
+import { getReturnableQuantitiesByProduct, getReturnsForOrder } from '../utils/salesFinancials';
 import { 
   User, UserRole, Store, Product, Table, Comanda, Order, DoseAuditLog, 
   CashRegisterSession, FiscalDocument, Customer, CartItem, PaymentDetails, OrderStatus, PaymentMethod,
@@ -150,7 +151,7 @@ interface AdegaContextType {
   devolucoesVendas: DevolucaoVenda[];
   realizarDevolucaoVenda: (dados: { 
     orderId: string; 
-    itens: { produtoId: string; quantidade: number; destino: 'RETORNO_ESTOQUE' | 'PERDA_DESCARTE'; motivo: any; detalhes?: string }[]; 
+    itens: { itemIndex?: number; produtoId: string; quantidade: number; destino: 'RETORNO_ESTOQUE' | 'PERDA_DESCARTE'; motivo: any; detalhes?: string }[]; 
     formaReembolso: 'DINHEIRO' | 'ESTORNO_PIX_CARTAO' | 'VALE_CREDITO_CLIENTE'; 
     motivoGeral: string;
     observacoes?: string;
@@ -834,28 +835,18 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         })
         .then(() => {}, () => {});
 
-      // 2. Persiste na tabela usuarios do Supabase
-      sb.from('usuarios')
-        .upsert(
-          users.map((u) => ({
-            id: u.id,
-            name: u.name,
-            email: u.email,
-            role: u.role,
-            avatar: u.avatar || '/logo.jpg',
-            pin: u.pin,
-            store_id: u.storeId || 'store-1',
-            updated_at: new Date().toISOString(),
-          }))
-        )
-        .then(
-          ({ error }) => {
-            if (error) {
-              console.warn('[Supabase Sync usuarios Warning]:', error.message);
-            }
-          },
-          () => {}
-        );
+      // 2. Persiste na tabela usuarios via API backend (service role) quando disponível, evitando erro 401/RLS no cliente
+      void (async () => {
+        for (const u of users) {
+          try {
+            await fetch('/api/users', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(u),
+            });
+          } catch {}
+        }
+      })();
     }
   }, [users]);
 
@@ -1224,8 +1215,36 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       } catch (e) {}
 
-      // 7. Carrega pedidos / vendas do Supabase
+      // 7. Carrega devoluções e pedidos / vendas do Supabase
       try {
+        let fetchedReturns: DevolucaoVenda[] = [];
+        try {
+          const sb = getSupabaseClient();
+          if (sb) {
+            const { data: devRow, error: devErr } = await sb
+              .from('pedidos')
+              .select('items')
+              .eq('id', 'SYS_CONFIG_DEVOLUCOES')
+              .maybeSingle();
+
+            if (!devErr && devRow && Array.isArray(devRow.items)) {
+              fetchedReturns = devRow.items as DevolucaoVenda[];
+              setDevolucoesVendas((prev) => {
+                const map = new Map<string, DevolucaoVenda>();
+                prev.forEach((d) => {
+                  if (d && d.id) map.set(d.id, d);
+                });
+                fetchedReturns.forEach((d) => {
+                  if (d && d.id) map.set(d.id, d);
+                });
+                const merged = Array.from(map.values());
+                saveToStorage(STORAGE_KEYS.DEVOLUCOES, merged);
+                return merged;
+              });
+            }
+          }
+        } catch {}
+
         let fetchedOrders: Order[] = [];
         try {
           const res = await fetch('/api/orders');
@@ -1279,6 +1298,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   operatorName: row.operator_name || 'Operador',
                   nfceKey: row.nfce_key,
                   nfceProtocol: row.nfce_protocol || undefined,
+                  devolucoes: Array.isArray(paymentDetails.devolucoes) ? paymentDetails.devolucoes : undefined,
                 };
               });
             }
@@ -1289,7 +1309,27 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setOrders((prev) => {
             const map = new Map<string, Order>();
             prev.filter((o) => !o.id?.startsWith('SYS_CONFIG_')).forEach((o) => map.set(o.id, o));
-            fetchedOrders.forEach((o) => map.set(o.id, { ...(map.get(o.id) || {}), ...o }));
+            fetchedOrders.forEach((o) => {
+              const existingLocal = map.get(o.id);
+              const combinedReturns = getReturnsForOrder(
+                { ...(existingLocal || {}), ...o },
+                [...(existingLocal?.devolucoes || []), ...(o.devolucoes || []), ...fetchedReturns]
+              );
+              let resolvedStatus = o.status;
+              if (existingLocal && (existingLocal.status === 'DEVOLVIDO_TOTAL' || existingLocal.status === 'DEVOLVIDO_PARCIAL') && o.status === 'COMPLETED') {
+                resolvedStatus = existingLocal.status;
+              }
+              if (combinedReturns.length > 0 && resolvedStatus === 'COMPLETED') {
+                const returnedSum = combinedReturns.reduce((s, d) => s + (Number(d.valorTotalDevolvido) || 0), 0);
+                resolvedStatus = returnedSum >= (Number(o.total) || 0) - 0.01 ? 'DEVOLVIDO_TOTAL' : 'DEVOLVIDO_PARCIAL';
+              }
+              map.set(o.id, {
+                ...(existingLocal || {}),
+                ...o,
+                status: resolvedStatus,
+                devolucoes: combinedReturns.length > 0 ? combinedReturns : existingLocal?.devolucoes,
+              });
+            });
             const merged = Array.from(map.values()).sort((a, b) => {
               const tA = parseOrderTimestamp(a.createdAt);
               const tB = parseOrderTimestamp(b.createdAt);
@@ -2989,7 +3029,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // -------------------------------------------------------------
   const realizarDevolucaoVenda = (dados: { 
     orderId: string; 
-    itens: { produtoId: string; quantidade: number; destino: 'RETORNO_ESTOQUE' | 'PERDA_DESCARTE'; motivo: any; detalhes?: string }[]; 
+    itens: { itemIndex?: number; produtoId: string; quantidade: number; destino: 'RETORNO_ESTOQUE' | 'PERDA_DESCARTE'; motivo: any; detalhes?: string }[]; 
     formaReembolso: 'DINHEIRO' | 'ESTORNO_PIX_CARTAO' | 'VALE_CREDITO_CLIENTE'; 
     motivoGeral: string;
     observacoes?: string;
@@ -2998,23 +3038,50 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!order) {
       return { success: false, message: 'Venda original não encontrada.' };
     }
+    if (order.status === 'CANCELLED' || order.status === 'DEVOLVIDO_TOTAL') {
+      return { success: false, message: 'Esta venda já foi totalmente devolvida ou cancelada.' };
+    }
+
+    const {
+      returnedQtyByProduct,
+      discountRatio,
+      alreadyReturnedAmount,
+      remainingRefundableAmount,
+    } = getReturnableQuantitiesByProduct(order, devolucoesVendas);
+
+    if (remainingRefundableAmount <= 0) {
+      return { success: false, message: 'O valor total desta venda já foi integralmente estornado.' };
+    }
 
     const devolucaoItens: DevolucaoItem[] = [];
     let valorTotalDevolvido = 0;
 
     for (const itemDev of dados.itens) {
-      const orderItem = order.items.find(it => it.product.id === itemDev.produtoId);
+      const orderItem =
+        typeof itemDev.itemIndex === 'number' && order.items[itemDev.itemIndex]
+          ? order.items[itemDev.itemIndex]
+          : order.items.find(it => it.product.id === itemDev.produtoId);
       if (!orderItem) continue;
 
-      const unitPrice = orderItem.unitPrice || (orderItem.totalPrice / (orderItem.quantity || 1));
-      const valorItem = unitPrice * itemDev.quantidade;
+      const purchasedQty = Math.max(1, Number(orderItem.quantity) || 1);
+      const alreadyReturnedQty = returnedQtyByProduct.get(orderItem.product.id) || 0;
+      const availableToReturnQty = Math.max(0, purchasedQty - alreadyReturnedQty);
+      const effectiveQty = Math.min(availableToReturnQty, Math.max(0, Number(itemDev.quantidade) || 0));
+      if (effectiveQty <= 0) continue;
+
+      const rawUnitPrice = Number(orderItem.unitPrice) || ((Number(orderItem.totalPrice) || 0) / purchasedQty);
+      const effectiveUnitPrice = Number((rawUnitPrice * discountRatio).toFixed(4));
+      const valorItem = Number((effectiveUnitPrice * effectiveQty).toFixed(2));
       valorTotalDevolvido += valorItem;
 
+      // Atualiza mapa local para evitar excesso caso o mesmo produto apareça em 2 linhas
+      returnedQtyByProduct.set(orderItem.product.id, alreadyReturnedQty + effectiveQty);
+
       devolucaoItens.push({
-        produtoId: itemDev.produtoId,
+        produtoId: orderItem.product.id,
         produtoNome: orderItem.product.name,
-        quantidade: itemDev.quantidade,
-        valorUnitario: unitPrice,
+        quantidade: effectiveQty,
+        valorUnitario: Number(effectiveUnitPrice.toFixed(2)),
         valorTotal: valorItem,
         destino: itemDev.destino,
         motivo: itemDev.motivo,
@@ -3027,7 +3094,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           const returnedProductsList: Product[] = [];
           const retQtyByProd = new Map<string, number>();
           orderItem.comboSelection.chosenComponents.forEach((comp) => {
-            const retUnits = (Number(comp.quantityPerCombo) || 0) * itemDev.quantidade;
+            const retUnits = (Number(comp.quantityPerCombo) || 0) * effectiveQty;
             if (retUnits > 0) {
               retQtyByProd.set(comp.productId, (retQtyByProd.get(comp.productId) || 0) + retUnits);
             }
@@ -3064,13 +3131,13 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           const packFactor = isPackSale
             ? Math.max(1, Number(orderItem.unitsPerPack) || getUnitsPerPackage(orderItem.product))
             : 1;
-          const returnedUnits = itemDev.quantidade * packFactor;
-          const currentProd = products.find(p => p.id === itemDev.produtoId);
+          const returnedUnits = effectiveQty * packFactor;
+          const currentProd = products.find(p => p.id === orderItem.product.id);
           const updatedProd = currentProd
             ? { ...currentProd, stockUnits: currentProd.stockUnits + returnedUnits }
             : null;
           setProducts(prev => prev.map(p => (
-            p.id === itemDev.produtoId
+            p.id === orderItem.product.id
               ? { ...p, stockUnits: p.stockUnits + returnedUnits }
               : p
           )));
@@ -3081,7 +3148,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           // Registrar no Kardex de movimentações de estoque
           registrarMovimentacaoEstoque({
             lojaId: activeStore.id,
-            produtoId: itemDev.produtoId,
+            produtoId: orderItem.product.id,
             produtoNome: orderItem.product.name,
             tipo: 'AJUSTE_POSITIVO',
             quantidade: returnedUnits,
@@ -3095,82 +3162,168 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } else {
         // PERDA_DESCARTE: Registra em perdas de estoque
         const novaPerda: PerdaEstoqueRecord = {
-          id: `perd-${Date.now()}-${itemDev.produtoId}`,
+          id: `perd-${Date.now()}-${orderItem.product.id}`,
           lojaId: activeStore.id,
-          produtoId: itemDev.produtoId,
+          produtoId: orderItem.product.id,
           produtoNome: orderItem.product.name,
           usuarioId: currentUser.id,
           usuarioNome: currentUser.name,
-          quantidade: itemDev.quantidade,
+          quantidade: effectiveQty,
           unidade: orderItem.product.unit || 'UN',
           tipoOcorrencia: 'AVARIA_CLIENTE',
           justificativa: `Item devolvido pelo cliente com avaria/oxidação na venda ${order.code}. Motivo: ${itemDev.motivo}. Obs: ${itemDev.detalhes || ''}`,
           dataRegistro: new Date().toLocaleDateString('pt-BR') + ' ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-          valorPrejuizoEstimado: (orderItem.product.costPrice || 0) * itemDev.quantidade
+          valorPrejuizoEstimado: (orderItem.product.costPrice || 0) * effectiveQty
         };
         setPerdasEstoque(prev => [novaPerda, ...prev]);
       }
     }
 
+    if (devolucaoItens.length === 0) {
+      return { success: false, message: 'Os itens selecionados já foram devolvidos anteriormente.' };
+    }
+
+    // Garante que o valor devolvido acumulado nunca ultrapasse o valor efetivamente pago na venda
+    const finalValorDevolvido = Math.min(remainingRefundableAmount, Number(valorTotalDevolvido.toFixed(2)));
     const devolucaoId = `dev-${Date.now().toString().slice(-6)}`;
+    const nowDevDate = new Date();
     const novaDevolucao: DevolucaoVenda = {
       id: devolucaoId,
       orderId: order.id,
       orderCode: order.code,
-      dataHora: new Date().toLocaleDateString('pt-BR') + ' ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+      dataHora: `${nowDevDate.toLocaleDateString('pt-BR')} ${nowDevDate.toLocaleTimeString('pt-BR')}`,
       operadorNome: currentUser.name,
       motivoGeral: dados.motivoGeral,
       itens: devolucaoItens,
-      valorTotalDevolvido: Number(valorTotalDevolvido.toFixed(2)),
+      valorTotalDevolvido: finalValorDevolvido,
       formaReembolso: dados.formaReembolso,
       clienteId: order.customerId,
       clienteNome: order.customerName,
       observacoes: dados.observacoes
     };
 
-    // Processamento do reembolso
-    if (dados.formaReembolso === 'DINHEIRO' && cashSession.isOpen) {
-      setCashSession(prev => ({
-        ...prev,
-        currentCash: Math.max(0, prev.currentCash - valorTotalDevolvido),
-        totalSangrias: prev.totalSangrias + valorTotalDevolvido
-      }));
-    } else if (dados.formaReembolso === 'VALE_CREDITO_CLIENTE') {
-      if (order.customerId || order.customerCpf) {
-        setCustomers(prev => prev.map(c => {
-          if (c.id === order.customerId || (c.cpf && c.cpf === order.customerCpf)) {
-            return {
-              ...c,
-              saldoCreditoAtual: Number(((c.saldoCreditoAtual || 0) + valorTotalDevolvido).toFixed(2))
-            };
-          }
-          return c;
+    // Processamento do reembolso financeiro e abatimento no caixa aberto
+    if (cashSession.isOpen) {
+      if (dados.formaReembolso === 'DINHEIRO') {
+        setCashSession(prev => ({
+          ...prev,
+          currentCash: Math.max(0, prev.currentCash - finalValorDevolvido),
+          bleedAmount: (prev.bleedAmount || 0) + finalValorDevolvido,
+          totalSalesCash: Math.max(0, prev.totalSalesCash - finalValorDevolvido),
+        }));
+      } else if (dados.formaReembolso === 'ESTORNO_PIX_CARTAO') {
+        setCashSession(prev => ({
+          ...prev,
+          totalSalesPix:
+            order.payment?.method === 'PIX'
+              ? Math.max(0, prev.totalSalesPix - finalValorDevolvido)
+              : prev.totalSalesPix,
+          totalSalesCard:
+            order.payment?.method?.startsWith('TEF')
+              ? Math.max(0, prev.totalSalesCard - finalValorDevolvido)
+              : prev.totalSalesCard,
         }));
       }
     }
 
-    // Atualiza status do pedido original
-    const totalItensOriginais = order.items.reduce((sum, it) => sum + it.quantity, 0);
-    const totalItensDevolvidos = devolucaoItens.reduce((sum, it) => sum + it.quantidade, 0);
-    const novoStatus: OrderStatus = totalItensDevolvidos >= totalItensOriginais ? 'DEVOLVIDO_TOTAL' : 'DEVOLVIDO_PARCIAL';
+    if (order.customerId || order.customerCpf) {
+      setCustomers(prev => prev.map(c => {
+        if (c.id === order.customerId || (c.cpf && c.cpf === order.customerCpf)) {
+          return {
+            ...c,
+            totalSpent: Math.max(0, Number(((c.totalSpent || 0) - finalValorDevolvido).toFixed(2))),
+            saldoCreditoAtual:
+              dados.formaReembolso === 'VALE_CREDITO_CLIENTE'
+                ? Number(((c.saldoCreditoAtual || 0) + finalValorDevolvido).toFixed(2))
+                : c.saldoCreditoAtual,
+          };
+        }
+        return c;
+      }));
+    }
 
-    setOrders(prev => prev.map(o => {
+    // Calcula status acumulado do pedido (considerando devoluções anteriores + atual)
+    const updatedOrderDevolucoes = [...getReturnsForOrder(order, devolucoesVendas), novaDevolucao];
+    const totalItensOriginais = order.items.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
+    const totalItensDevolvidosAcumulados = updatedOrderDevolucoes.reduce(
+      (sum, dev) => sum + (dev.itens || []).reduce((s, it) => s + (Number(it.quantidade) || 0), 0),
+      0
+    );
+    const totalValorDevolvidoAcumulado = alreadyReturnedAmount + finalValorDevolvido;
+    const novoStatus: OrderStatus =
+      totalItensDevolvidosAcumulados >= totalItensOriginais || totalValorDevolvidoAcumulado >= (Number(order.total) || 0) - 0.01
+        ? 'DEVOLVIDO_TOTAL'
+        : 'DEVOLVIDO_PARCIAL';
+
+    const nextOrders = orders.map(o => {
       if (o.id === order.id) {
         return {
           ...o,
           status: novoStatus,
-          devolucoes: [...(o.devolucoes || []), novaDevolucao]
+          devolucoes: updatedOrderDevolucoes,
         };
       }
       return o;
-    }));
+    });
+    const nextDevolucoes = [novaDevolucao, ...devolucoesVendas];
 
-    setDevolucoesVendas(prev => [novaDevolucao, ...prev]);
+    setOrders(nextOrders);
+    saveToStorage(STORAGE_KEYS.ORDERS, nextOrders);
+    setDevolucoesVendas(nextDevolucoes);
+    saveToStorage(STORAGE_KEYS.DEVOLUCOES, nextDevolucoes);
+
+    // Persiste a devolução e o status atualizado do pedido no banco de dados (API local / Supabase)
+    void (async () => {
+      let syncedViaApi = false;
+      try {
+        const res = await fetch('/api/orders/return', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderId: order.id,
+            status: novoStatus,
+            paymentDetails: { ...(order.payment || {}), devolucoes: updatedOrderDevolucoes },
+            devolucoes: nextDevolucoes,
+          }),
+        });
+        const ct = res.headers.get('content-type');
+        if (res.ok && ct && ct.includes('application/json')) {
+          const data = await res.json();
+          if (data?.success) syncedViaApi = true;
+        }
+      } catch {}
+
+      if (!syncedViaApi) {
+        const sb = getSupabaseClient();
+        if (sb) {
+          const { error: updErr } = await sb
+            .from('pedidos')
+            .update({
+              status: novoStatus,
+              payment_details: { ...(order.payment || {}), devolucoes: updatedOrderDevolucoes },
+            })
+            .eq('id', order.id);
+          if (updErr) console.warn('[Supabase Return Order Update Error]', updErr.message);
+
+          await sb.from('pedidos').upsert({
+            id: 'SYS_CONFIG_DEVOLUCOES',
+            payment_method: 'SYSTEM',
+            status: 'SYSTEM_CONFIG',
+            items: nextDevolucoes,
+          });
+        }
+      }
+    })();
+
+    setNotifications((prev) => [
+      `Devolução ${novaDevolucao.id} registrada para venda ${order.code} (-R$ ${finalValorDevolvido.toFixed(2)}).`,
+      ...prev,
+    ]);
 
     return {
       success: true,
       devolucao: novaDevolucao,
-      message: `Devolução registrada com sucesso! Reembolso de R$ ${valorTotalDevolvido.toFixed(2)} processado via ${dados.formaReembolso}.`
+      message: `Devolução registrada com sucesso! Valor abatido do faturamento: R$ ${finalValorDevolvido.toFixed(2)} (${dados.formaReembolso}).`
     };
   };
 

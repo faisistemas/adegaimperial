@@ -6,8 +6,12 @@ import {
 } from 'lucide-react';
 import { INITIAL_DRE_DATA } from '../../data/backofficeModule6Data';
 import { DreEstruturaLinha, DrePeriodo } from '../../types/backofficeTypes';
+import { useAdega } from '../../context/AdegaContext';
+import { calculateSalesFinancialSummary } from '../../utils/salesFinancials';
+import { parseOrderTimestamp } from '../../utils/thermalPrinter';
 
 export const DreGerencialTab: React.FC = () => {
+  const { orders, devolucoesVendas, contasPagar } = useAdega();
   const [periodo, setPeriodo] = useState<DrePeriodo>('MES');
   const [filial, setFilial] = useState<string>('CONSOLIDADO');
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({
@@ -43,21 +47,62 @@ export const DreGerencialTab: React.FC = () => {
 
   const fator = getFatorPeriodo() * getFatorFilial();
 
-  const dreCalculada: DreEstruturaLinha[] = INITIAL_DRE_DATA.map((row) => ({
-    ...row,
-    valor: row.valor * fator,
-    detalhes: row.detalhes?.map((d) => ({
-      ...d,
-      valor: d.valor * fator,
-    })),
-  }));
+  const liveOrdersInPeriod = (orders || []).filter((o) => {
+    if (!o || o.status === 'CANCELLED' || o.id?.startsWith('SYS_CONFIG_')) return false;
+    const ts = parseOrderTimestamp(o.createdAt);
+    if (!ts) return true;
+    const now = new Date();
+    if (periodo === 'HOJE') return ts >= new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (periodo === 'SEMANA') return ts >= Date.now() - 7 * 24 * 60 * 60 * 1000;
+    if (periodo === 'TRIMESTRE') return ts >= Date.now() - 90 * 24 * 60 * 60 * 1000;
+    if (periodo === 'ANO') return ts >= new Date(now.getFullYear(), 0, 1).getTime();
+    return ts >= new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  });
 
-  const receitaBruta = dreCalculada.find((r) => r.tipo === 'RECEITA_BRUTA')?.valor || 1;
+  const liveSummary = calculateSalesFinancialSummary(liveOrdersInPeriod, devolucoesVendas);
+  const useLiveDre = orders.length > 0 || devolucoesVendas.length > 0;
+
+  const dreCalculada: DreEstruturaLinha[] = useLiveDre
+    ? (() => {
+        const bruto = liveSummary.totalBrutoVendas * getFatorFilial();
+        const devolucoesVal = liveSummary.totalDevolucoes * getFatorFilial();
+        const baseLiquida = Math.max(0, bruto - devolucoesVal);
+        const impostosVal = Number((baseLiquida * 0.065).toFixed(2));
+        const recLiquida = Math.max(0, baseLiquida - impostosVal);
+        const cmvVal = Number((baseLiquida * 0.42).toFixed(2));
+        const lucroBrutoVal = recLiquida - cmvVal;
+        const despesasOp = (contasPagar || [])
+          .filter((c) => c.status === 'PAGO' || c.status === 'PENDENTE')
+          .reduce((acc, c) => acc + c.valorNominal, 0) * getFatorFilial();
+        const ebitdaVal = lucroBrutoVal - despesasOp;
+        const pct = (v: number) => (bruto > 0 ? Number(((v / bruto) * 100).toFixed(1)) : 0);
+
+        return [
+          { id: 'dre-1', codigoContabil: '1.0', descricao: 'Receita Operacional Bruta (Vendas)', tipo: 'RECEITA_BRUTA', valor: bruto, percentualSobreReceita: 100 },
+          { id: 'dre-dev', codigoContabil: '2.0', descricao: '(-) Devoluções e Cancelamentos de Vendas', tipo: 'DEDUCAO', valor: -devolucoesVal, percentualSobreReceita: pct(-devolucoesVal) },
+          { id: 'dre-2', codigoContabil: '2.1', descricao: '(-) Impostos sobre Vendas (Simples / ICMS)', tipo: 'DEDUCAO', valor: -impostosVal, percentualSobreReceita: pct(-impostosVal) },
+          { id: 'dre-3', codigoContabil: '3.0', descricao: '(=) Receita Operacional Líquida', tipo: 'RECEITA_LIQUIDA', valor: recLiquida, percentualSobreReceita: pct(recLiquida) },
+          { id: 'dre-4', codigoContabil: '4.0', descricao: '(-) Custo das Mercadorias Vendidas (CMV)', tipo: 'CMV', valor: -cmvVal, percentualSobreReceita: pct(-cmvVal) },
+          { id: 'dre-5', codigoContabil: '5.0', descricao: '(=) Lucro Bruto', tipo: 'LUCRO_BRUTO', valor: lucroBrutoVal, percentualSobreReceita: pct(lucroBrutoVal) },
+          { id: 'dre-6', codigoContabil: '6.0', descricao: '(-) Despesas Operacionais', tipo: 'DESPESA_OPERACIONAL', valor: -despesasOp, percentualSobreReceita: pct(-despesasOp) },
+          { id: 'dre-7', codigoContabil: '7.0', descricao: '(=) EBITDA / Lucro Líquido Real', tipo: 'EBITDA', valor: ebitdaVal, percentualSobreReceita: pct(ebitdaVal) },
+        ];
+      })()
+    : INITIAL_DRE_DATA.map((row) => ({
+        ...row,
+        valor: row.valor * fator,
+        detalhes: row.detalhes?.map((d) => ({
+          ...d,
+          valor: d.valor * fator,
+        })),
+      }));
+
+  const receitaBruta = dreCalculada.find((r) => r.tipo === 'RECEITA_BRUTA')?.valor || 0;
   const cmv = Math.abs(dreCalculada.find((r) => r.tipo === 'CMV')?.valor || 0);
   const despesas = Math.abs(dreCalculada.find((r) => r.tipo === 'DESPESA_OPERACIONAL')?.valor || 0);
   const lucroLiquido = dreCalculada.find((r) => r.tipo === 'EBITDA')?.valor || 0;
-  const margemLiquidaPercent = ((lucroLiquido / receitaBruta) * 100).toFixed(1);
-  const cmvPercent = ((cmv / receitaBruta) * 100).toFixed(1);
+  const margemLiquidaPercent = receitaBruta > 0 ? ((lucroLiquido / receitaBruta) * 100).toFixed(1) : '0.0';
+  const cmvPercent = receitaBruta > 0 ? ((cmv / receitaBruta) * 100).toFixed(1) : '0.0';
 
   const handleExportCsv = () => {
     const header = 'Codigo Contabil;Descricao;Valor (R$);% Sobre Receita\n';

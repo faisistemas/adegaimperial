@@ -9,6 +9,11 @@ import { useAdega } from '../../context/AdegaContext';
 import { Order, DevolucaoVenda, MotivoDevolucao, DestinoItemDevolvido, FormaReembolsoDevolucao } from '../../types';
 import { ThermalReceiptModal } from '../pdv/ThermalReceiptModal';
 import { parseOrderDateTime } from '../../utils/thermalPrinter';
+import {
+  calculateSalesFinancialSummary,
+  getOrderReturnSummary,
+  getReturnableQuantitiesByProduct,
+} from '../../utils/salesFinancials';
 
 export const ConsultaVendasDevolucoesTab: React.FC = () => {
   const { orders, devolucoesVendas, realizarDevolucaoVenda, currentUser, activeStore } = useAdega();
@@ -69,34 +74,44 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
     });
   }, [orders, searchTerm, statusFilter, channelFilter]);
 
-  // Cálculos de resumo
-  const totalFaturado = useMemo(() => {
-    return orders.reduce((sum, o) => (o.status !== 'CANCELLED' ? sum + o.total : sum), 0);
-  }, [orders]);
+  // Cálculos líquidos de resumo (Total Líquido = Total de Vendas - Total de Devoluções)
+  const financialSummary = useMemo(
+    () => calculateSalesFinancialSummary(orders, devolucoesVendas),
+    [orders, devolucoesVendas]
+  );
+  const totalFaturado = financialSummary.totalBrutoVendas;
+  const totalDevolvido = financialSummary.totalDevolucoes;
+  const totalLiquido = financialSummary.totalLiquidoVendas;
+  const ticketMedioLiquido = financialSummary.ticketMedioLiquido;
 
-  const totalDevolvido = useMemo(() => {
-    return devolucoesVendas.reduce((sum, d) => sum + d.valorTotalDevolvido, 0);
-  }, [devolucoesVendas]);
-
-  // Iniciar devolução para um pedido
+  // Iniciar devolução para um pedido (considerando quantidades restantes em devoluções parciais anteriores)
   const handleOpenDevolucaoModal = (order: Order) => {
     setDevolucaoOrderModal(order);
     setDevolucaoFeedback(null);
     setMotivoGeralDevolucao('');
     setFormaReembolso('DINHEIRO');
 
-    // Inicializa os itens para seleção
+    const { returnedQtyByProduct } = getReturnableQuantitiesByProduct(order, devolucoesVendas);
+    const remainingTracker = new Map(returnedQtyByProduct);
+
+    // Inicializa os itens pelo índice da linha para suportar múltiplos itens e devoluções parciais sucessivas
     const initialItemsState: typeof itensDevolucao = {};
-    (order.items || []).forEach(it => {
-      if (it?.product?.id) {
-        initialItemsState[it.product.id] = {
-          selecionado: true,
-          quantidade: it.quantity || 1,
-          motivo: 'DESISTENCIA_ARREPENDIMENTO',
-          destino: 'RETORNO_ESTOQUE',
-          detalhes: '',
-        };
-      }
+    (order.items || []).forEach((it, idx) => {
+      if (!it?.product?.id) return;
+      const purchased = Math.max(1, Number(it.quantity) || 1);
+      const prevReturned = remainingTracker.get(it.product.id) || 0;
+      const usedFromLine = Math.min(purchased, prevReturned);
+      remainingTracker.set(it.product.id, Math.max(0, prevReturned - usedFromLine));
+      const remaining = Math.max(0, purchased - usedFromLine);
+      const itemKey = `${idx}::${it.product.id}`;
+
+      initialItemsState[itemKey] = {
+        selecionado: remaining > 0,
+        quantidade: remaining > 0 ? remaining : 0,
+        motivo: 'DESISTENCIA_ARREPENDIMENTO',
+        destino: 'RETORNO_ESTOQUE',
+        detalhes: '',
+      };
     });
     setItensDevolucao(initialItemsState);
   };
@@ -106,10 +121,12 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
     if (!devolucaoOrderModal) return;
 
     const itensParaDevolver = (devolucaoOrderModal.items || [])
-      .filter(it => it?.product?.id && itensDevolucao[it.product.id]?.selecionado && itensDevolucao[it.product.id]?.quantidade > 0)
-      .map(it => {
-        const itemConfig = itensDevolucao[it.product.id];
+      .map((it, idx) => ({ it, idx, key: `${idx}::${it?.product?.id || ''}` }))
+      .filter(({ it, key }) => it?.product?.id && itensDevolucao[key]?.selecionado && (itensDevolucao[key]?.quantidade || 0) > 0)
+      .map(({ it, idx, key }) => {
+        const itemConfig = itensDevolucao[key];
         return {
+          itemIndex: idx,
           produtoId: it.product.id,
           quantidade: itemConfig.quantidade,
           destino: itemConfig.destino,
@@ -119,7 +136,7 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
       });
 
     if (itensParaDevolver.length === 0) {
-      setDevolucaoFeedback({ success: false, message: 'Selecione ao menos 1 item para devolver.' });
+      setDevolucaoFeedback({ success: false, message: 'Selecione ao menos 1 item com quantidade disponível para devolver.' });
       return;
     }
 
@@ -181,36 +198,38 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
 
         {/* Quick KPI Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
-          <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2.5 sm:p-3">
-            <span className="text-[10px] sm:text-[11px] font-medium text-zinc-400 uppercase tracking-wider">Total de Vendas</span>
-            <div className="text-base sm:text-lg font-bold text-emerald-400 mt-0.5">
-              R$ {totalFaturado.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+          <div className="bg-zinc-950/60 border border-emerald-500/30 rounded-lg p-2.5 sm:p-3">
+            <span className="text-[10px] sm:text-[11px] font-medium text-zinc-400 uppercase tracking-wider">Total Líquido de Vendas</span>
+            <div className="text-base sm:text-lg font-bold text-emerald-400 mt-0.5 font-mono">
+              R$ {totalLiquido.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
             </div>
-            <span className="text-[10px] text-zinc-500">Pedidos concluídos</span>
+            <span className="text-[10px] text-zinc-500">
+              Bruto: R$ {totalFaturado.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} − Dev: R$ {totalDevolvido.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            </span>
           </div>
 
           <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2.5 sm:p-3">
-            <span className="text-[10px] sm:text-[11px] font-medium text-zinc-400 uppercase tracking-wider">Total Estornado</span>
-            <div className="text-base sm:text-lg font-bold text-red-400 mt-0.5">
-              R$ {totalDevolvido.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            <span className="text-[10px] sm:text-[11px] font-medium text-zinc-400 uppercase tracking-wider">Total Devoluções</span>
+            <div className="text-base sm:text-lg font-bold text-red-400 mt-0.5 font-mono">
+              - R$ {totalDevolvido.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
             </div>
             <span className="text-[10px] text-zinc-500">{devolucoesVendas.length} ocorrências</span>
           </div>
 
           <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2.5 sm:p-3">
-            <span className="text-[10px] sm:text-[11px] font-medium text-zinc-400 uppercase tracking-wider">Ticket Médio</span>
-            <div className="text-base sm:text-lg font-bold text-amber-400 mt-0.5">
-              R$ {orders.length > 0 ? (totalFaturado / orders.length).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0,00'}
+            <span className="text-[10px] sm:text-[11px] font-medium text-zinc-400 uppercase tracking-wider">Ticket Médio Líquido</span>
+            <div className="text-base sm:text-lg font-bold text-amber-400 mt-0.5 font-mono">
+              R$ {ticketMedioLiquido.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
-            <span className="text-[10px] text-zinc-500">Por pedido emitido</span>
+            <span className="text-[10px] text-zinc-500">Sobre vendas líquidas</span>
           </div>
 
           <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-lg p-2.5 sm:p-3">
             <span className="text-[10px] sm:text-[11px] font-medium text-zinc-400 uppercase tracking-wider">Taxa Devolução</span>
-            <div className="text-base sm:text-lg font-bold text-zinc-200 mt-0.5">
-              {orders.length > 0 ? ((devolucoesVendas.length / orders.length) * 100).toFixed(1) : 0}%
+            <div className="text-base sm:text-lg font-bold text-zinc-200 mt-0.5 font-mono">
+              {totalFaturado > 0 ? ((totalDevolvido / totalFaturado) * 100).toFixed(1) : '0.0'}%
             </div>
-            <span className="text-[10px] text-zinc-500">Dentro do padrão</span>
+            <span className="text-[10px] text-zinc-500">Sobre o faturamento bruto</span>
           </div>
         </div>
       </div>
@@ -301,7 +320,8 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-zinc-800/60 font-medium">
                   {filteredOrders.map((order) => {
-                    const isDevolvido = order.status === 'DEVOLVIDO_TOTAL' || order.status === 'DEVOLVIDO_PARCIAL';
+                    const orderSummary = getOrderReturnSummary(order, devolucoesVendas);
+                    const hasReturns = orderSummary.returnedTotal > 0 || order.status === 'DEVOLVIDO_TOTAL' || order.status === 'DEVOLVIDO_PARCIAL';
                     return (
                       <tr key={order.id} className="hover:bg-zinc-800/30 transition-colors">
                         <td className="py-3.5 px-4 font-mono font-bold text-amber-400">
@@ -336,8 +356,24 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                             ({(order.items || []).length} {(order.items || []).length === 1 ? 'item' : 'itens'})
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 font-bold text-white whitespace-nowrap">
-                          R$ {order.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        <td className="py-3.5 px-4 font-bold text-white whitespace-nowrap font-mono">
+                          {hasReturns ? (
+                            <div>
+                              <span className={orderSummary.netTotal <= 0 ? 'text-red-400' : 'text-amber-300'}>
+                                R$ {orderSummary.netTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                              <span className="text-[10px] text-zinc-500 line-through block">
+                                R$ {order.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                              {orderSummary.returnedTotal > 0 && (
+                                <span className="text-[10px] text-red-400 block">
+                                  - R$ {orderSummary.returnedTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} dev.
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span>R$ {order.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                          )}
                         </td>
                         <td className="py-3.5 px-4">
                           <span className="text-zinc-300 font-mono text-[11px]">
@@ -563,128 +599,149 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                   Itens da Venda para Devolver:
                 </label>
                 <div className="space-y-3">
-                  {devolucaoOrderModal.items.map((item) => {
-                    const itemState = itensDevolucao[item.product.id] || {
-                      selecionado: false,
-                      quantidade: item.quantity,
-                      motivo: 'DESISTENCIA_ARREPENDIMENTO',
-                      destino: 'RETORNO_ESTOQUE',
-                      detalhes: '',
-                    };
+                  {(() => {
+                    const { returnedQtyByProduct, discountRatio } = getReturnableQuantitiesByProduct(
+                      devolucaoOrderModal,
+                      devolucoesVendas
+                    );
+                    const remainingTracker = new Map(returnedQtyByProduct);
 
-                    const unitPrice = item.unitPrice || (item.totalPrice / (item.quantity || 1));
+                    return devolucaoOrderModal.items.map((item, idx) => {
+                      const itemKey = `${idx}::${item.product.id}`;
+                      const purchased = Math.max(1, Number(item.quantity) || 1);
+                      const prevRet = remainingTracker.get(item.product.id) || 0;
+                      const usedFromLine = Math.min(purchased, prevRet);
+                      remainingTracker.set(item.product.id, Math.max(0, prevRet - usedFromLine));
+                      const maxReturnable = Math.max(0, purchased - usedFromLine);
 
-                    return (
-                      <div
-                        key={item.product.id}
-                        className={`p-3.5 rounded-xl border transition-all ${
-                          itemState.selecionado
-                            ? 'bg-zinc-950 border-amber-500/40 ring-1 ring-amber-500/20'
-                            : 'bg-zinc-950/40 border-zinc-800/80 opacity-60'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <label className="flex items-center gap-3 cursor-pointer flex-1">
-                            <input
-                              type="checkbox"
-                              checked={itemState.selecionado}
-                              onChange={(e) => {
-                                setItensDevolucao(prev => ({
-                                  ...prev,
-                                  [item.product.id]: {
-                                    ...prev[item.product.id],
-                                    selecionado: e.target.checked,
-                                  },
-                                }));
-                              }}
-                              className="w-4 h-4 rounded text-amber-500 bg-zinc-900 border-zinc-700 focus:ring-amber-500"
-                            />
-                            <div>
-                              <div className="text-xs font-bold text-white">{item.product.name}</div>
-                              <div className="text-[10px] text-zinc-400">
-                                Preço Un: R$ {unitPrice.toFixed(2)} | Qtd Comprada: {item.quantity}
-                              </div>
-                            </div>
-                          </label>
+                      const itemState = itensDevolucao[itemKey] || {
+                        selecionado: false,
+                        quantidade: maxReturnable,
+                        motivo: 'DESISTENCIA_ARREPENDIMENTO',
+                        destino: 'RETORNO_ESTOQUE',
+                        detalhes: '',
+                      };
 
-                          {/* Quantidade a devolver */}
-                          {itemState.selecionado && (
-                            <div className="flex items-center gap-2">
-                              <span className="text-[11px] text-zinc-400">Devolver:</span>
+                      const rawUnitPrice = item.unitPrice || (item.totalPrice / purchased);
+                      const effectiveUnitPrice = rawUnitPrice * discountRatio;
+
+                      return (
+                        <div
+                          key={itemKey}
+                          className={`p-3.5 rounded-xl border transition-all ${
+                            maxReturnable === 0
+                              ? 'bg-zinc-950/30 border-zinc-800/50 opacity-50'
+                              : itemState.selecionado
+                              ? 'bg-zinc-950 border-amber-500/40 ring-1 ring-amber-500/20'
+                              : 'bg-zinc-950/40 border-zinc-800/80 opacity-60'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <label className="flex items-center gap-3 cursor-pointer flex-1">
                               <input
-                                type="number"
-                                min={1}
-                                max={item.quantity}
-                                value={itemState.quantidade}
+                                type="checkbox"
+                                disabled={maxReturnable === 0}
+                                checked={itemState.selecionado && maxReturnable > 0}
                                 onChange={(e) => {
-                                  const val = Math.min(item.quantity, Math.max(1, parseInt(e.target.value) || 1));
                                   setItensDevolucao(prev => ({
                                     ...prev,
-                                    [item.product.id]: {
-                                      ...prev[item.product.id],
-                                      quantidade: val,
+                                    [itemKey]: {
+                                      ...prev[itemKey],
+                                      selecionado: e.target.checked,
                                     },
                                   }));
                                 }}
-                                className="w-16 px-2 py-1 bg-zinc-900 border border-zinc-700 rounded text-center text-xs font-bold text-white focus:outline-none focus:border-amber-500"
+                                className="w-4 h-4 rounded text-amber-500 bg-zinc-900 border-zinc-700 focus:ring-amber-500"
                               />
-                              <span className="text-xs font-bold text-red-400 whitespace-nowrap">
-                                = R$ {(unitPrice * itemState.quantidade).toFixed(2)}
-                              </span>
+                              <div>
+                                <div className="text-xs font-bold text-white">{item.product.name}</div>
+                                <div className="text-[10px] text-zinc-400">
+                                  Valor Un: R$ {effectiveUnitPrice.toFixed(2)} | Qtd Comprada: {purchased}
+                                  {usedFromLine > 0 ? ` | Já Devolvido: ${usedFromLine}` : ''}
+                                  {maxReturnable === 0 ? ' (Totalmente devolvido)' : ''}
+                                </div>
+                              </div>
+                            </label>
+
+                            {/* Quantidade a devolver */}
+                            {itemState.selecionado && maxReturnable > 0 && (
+                              <div className="flex items-center gap-2">
+                                <span className="text-[11px] text-zinc-400">Devolver:</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={maxReturnable}
+                                  value={itemState.quantidade}
+                                  onChange={(e) => {
+                                    const val = Math.min(maxReturnable, Math.max(1, parseInt(e.target.value, 10) || 1));
+                                    setItensDevolucao(prev => ({
+                                      ...prev,
+                                      [itemKey]: {
+                                        ...prev[itemKey],
+                                        quantidade: val,
+                                      },
+                                    }));
+                                  }}
+                                  className="w-16 px-2 py-1 bg-zinc-900 border border-zinc-700 rounded text-center text-xs font-bold text-white focus:outline-none focus:border-amber-500"
+                                />
+                                <span className="text-xs font-bold text-red-400 whitespace-nowrap">
+                                  = R$ {(effectiveUnitPrice * itemState.quantidade).toFixed(2)}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Parâmetros adicionais do item caso selecionado */}
+                          {itemState.selecionado && maxReturnable > 0 && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-zinc-800/80 text-xs">
+                              <div>
+                                <span className="text-[10px] text-zinc-400 block mb-1">Motivo do Item:</span>
+                                <select
+                                  value={itemState.motivo}
+                                  onChange={(e) => {
+                                    setItensDevolucao(prev => ({
+                                      ...prev,
+                                      [itemKey]: {
+                                        ...prev[itemKey],
+                                        motivo: e.target.value as MotivoDevolucao,
+                                      },
+                                    }));
+                                  }}
+                                  className="w-full bg-zinc-900 border border-zinc-700 text-xs text-zinc-200 rounded px-2.5 py-1.5 focus:outline-none focus:border-amber-500"
+                                >
+                                  <option value="DESISTENCIA_ARREPENDIMENTO">Desistência / Arrependimento</option>
+                                  <option value="PRODUTO_AVARIADO_OXIDADO">Avaria / Oxidação (Vinho bouchonné/defeito)</option>
+                                  <option value="ITEM_ERRADO">Item entregue errado</option>
+                                  <option value="ERRO_OPERADOR_DUPLICADO">Erro de bipagem / duplicidade</option>
+                                  <option value="VALIDADE_PROXIMA_VENCIDA">Validade vencida</option>
+                                </select>
+                              </div>
+
+                              <div>
+                                <span className="text-[10px] text-zinc-400 block mb-1">Destino Físico do Estoque:</span>
+                                <select
+                                  value={itemState.destino}
+                                  onChange={(e) => {
+                                    setItensDevolucao(prev => ({
+                                      ...prev,
+                                      [itemKey]: {
+                                        ...prev[itemKey],
+                                        destino: e.target.value as DestinoItemDevolvido,
+                                      },
+                                    }));
+                                  }}
+                                  className="w-full bg-zinc-900 border border-zinc-700 text-xs text-zinc-200 rounded px-2.5 py-1.5 focus:outline-none focus:border-amber-500"
+                                >
+                                  <option value="RETORNO_ESTOQUE">✓ Retornar ao Estoque (Lacre intacto)</option>
+                                  <option value="PERDA_DESCARTE">✗ Descarte / Quebra / Avaria (Não volta ao estoque)</option>
+                                </select>
+                              </div>
                             </div>
                           )}
                         </div>
-
-                        {/* Parâmetros adicionais do item caso selecionado */}
-                        {itemState.selecionado && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3 pt-3 border-t border-zinc-800/80 text-xs">
-                            <div>
-                              <span className="text-[10px] text-zinc-400 block mb-1">Motivo do Item:</span>
-                              <select
-                                value={itemState.motivo}
-                                onChange={(e) => {
-                                  setItensDevolucao(prev => ({
-                                    ...prev,
-                                    [item.product.id]: {
-                                      ...prev[item.product.id],
-                                      motivo: e.target.value as MotivoDevolucao,
-                                    },
-                                  }));
-                                }}
-                                className="w-full bg-zinc-900 border border-zinc-700 text-xs text-zinc-200 rounded px-2.5 py-1.5 focus:outline-none focus:border-amber-500"
-                              >
-                                <option value="DESISTENCIA_ARREPENDIMENTO">Desistência / Arrependimento</option>
-                                <option value="PRODUTO_AVARIADO_OXIDADO">Avaria / Oxidação (Vinho bouchonné/defeito)</option>
-                                <option value="ITEM_ERRADO">Item entregue errado</option>
-                                <option value="ERRO_OPERADOR_DUPLICADO">Erro de bipagem / duplicidade</option>
-                                <option value="VALIDADE_PROXIMA_VENCIDA">Validade vencida</option>
-                              </select>
-                            </div>
-
-                            <div>
-                              <span className="text-[10px] text-zinc-400 block mb-1">Destino Físico do Estoque:</span>
-                              <select
-                                value={itemState.destino}
-                                onChange={(e) => {
-                                  setItensDevolucao(prev => ({
-                                    ...prev,
-                                    [item.product.id]: {
-                                      ...prev[item.product.id],
-                                      destino: e.target.value as DestinoItemDevolvido,
-                                    },
-                                  }));
-                                }}
-                                className="w-full bg-zinc-900 border border-zinc-700 text-xs text-zinc-200 rounded px-2.5 py-1.5 focus:outline-none focus:border-amber-500"
-                              >
-                                <option value="RETORNO_ESTOQUE">✓ Retornar ao Estoque (Lacre intacto)</option>
-                                <option value="PERDA_DESCARTE">✗ Descarte / Quebra / Avaria (Não volta ao estoque)</option>
-                              </select>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                      );
+                    });
+                  })()}
                 </div>
               </div>
 
@@ -857,10 +914,25 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                     <span>R$ {(selectedOrderDetails.deliveryFee || 0).toFixed(2)}</span>
                   </div>
                 )}
-                <div className="flex justify-between font-bold text-sm text-white pt-1 border-t border-zinc-800">
-                  <span>TOTAL PAGO:</span>
-                  <span className="text-emerald-400">R$ {(selectedOrderDetails.total || 0).toFixed(2)}</span>
-                </div>
+                {(() => {
+                  const selSummary = getOrderReturnSummary(selectedOrderDetails, devolucoesVendas);
+                  return (
+                    <>
+                      {selSummary.returnedTotal > 0 && (
+                        <div className="flex justify-between text-red-400">
+                          <span>(-) Devoluções / Estornos:</span>
+                          <span>- R$ {selSummary.returnedTotal.toFixed(2)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between font-bold text-sm text-white pt-1 border-t border-zinc-800">
+                        <span>{selSummary.returnedTotal > 0 ? 'TOTAL LÍQUIDO:' : 'TOTAL PAGO:'}</span>
+                        <span className={selSummary.netTotal <= 0 ? 'text-red-400' : 'text-emerald-400'}>
+                          R$ {selSummary.netTotal.toFixed(2)}
+                        </span>
+                      </div>
+                    </>
+                  );
+                })()}
                 <div className="flex justify-between text-[11px] text-zinc-400">
                   <span>Forma:</span>
                   <span className="font-bold text-amber-400">{selectedOrderDetails.payment?.method}</span>

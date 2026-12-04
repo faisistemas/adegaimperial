@@ -6,6 +6,7 @@ import {
   RefreshCw, BarChart3, Activity
 } from 'lucide-react';
 import { useAdega } from '../../context/AdegaContext';
+import { calculateSalesFinancialSummary, getOrderLocalDateKey } from '../../utils/salesFinancials';
 
 interface DashboardOperacionalProps {
   onNavigateToTab?: (tab: string) => void;
@@ -21,11 +22,18 @@ export const DashboardOperacionalTab: React.FC<DashboardOperacionalProps> = ({ o
     torneirasChopp,
     cashSession,
     contasPagar,
-    activeStore
+    activeStore,
+    devolucoesVendas
   } = useAdega();
 
-  // Métricas do Dia
-  const totalVendasDia = orders.reduce((acc, o) => acc + (o.totalAmount || 0), 0);
+  // Métricas Líquidas do Dia (total - devoluções)
+  const hojeIso = getOrderLocalDateKey(new Date().toISOString());
+  const pedidosHoje = orders.filter((o) => {
+    if (!o || o.status === 'CANCELLED' || o.id?.startsWith('SYS_CONFIG_')) return false;
+    return getOrderLocalDateKey(o.createdAt) === hojeIso;
+  });
+  const resumoHoje = calculateSalesFinancialSummary(pedidosHoje, devolucoesVendas);
+  const totalVendasDia = resumoHoje.totalLiquidoVendas;
   const metaDiaria = 5000.00;
   const percentualMeta = Math.min(100, Math.round((totalVendasDia / metaDiaria) * 100));
 
