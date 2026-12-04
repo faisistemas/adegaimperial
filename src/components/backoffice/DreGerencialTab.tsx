@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { 
-  TrendingUp, TrendingDown, DollarSign, ChevronDown, ChevronRight, 
-  Download, FileSpreadsheet, Percent, Store, Calendar, 
+import {
+  TrendingUp, TrendingDown, DollarSign, ChevronDown, ChevronRight,
+  Download, FileSpreadsheet, Percent, Store, Calendar,
   Sparkles, CheckCircle, Info, PieChart, ShieldCheck
 } from 'lucide-react';
 import { INITIAL_DRE_DATA } from '../../data/backofficeModule6Data';
@@ -64,38 +64,38 @@ export const DreGerencialTab: React.FC = () => {
 
   const dreCalculada: DreEstruturaLinha[] = useLiveDre
     ? (() => {
-        const bruto = liveSummary.totalBrutoVendas * getFatorFilial();
-        const devolucoesVal = liveSummary.totalDevolucoes * getFatorFilial();
-        const baseLiquida = Math.max(0, bruto - devolucoesVal);
-        const impostosVal = Number((baseLiquida * 0.065).toFixed(2));
-        const recLiquida = Math.max(0, baseLiquida - impostosVal);
-        const cmvVal = Number((baseLiquida * 0.42).toFixed(2));
-        const lucroBrutoVal = recLiquida - cmvVal;
-        const despesasOp = (contasPagar || [])
-          .filter((c) => c.status === 'PAGO' || c.status === 'PENDENTE')
-          .reduce((acc, c) => acc + c.valorNominal, 0) * getFatorFilial();
-        const ebitdaVal = lucroBrutoVal - despesasOp;
-        const pct = (v: number) => (bruto > 0 ? Number(((v / bruto) * 100).toFixed(1)) : 0);
+      const bruto = liveSummary.totalBrutoVendas * getFatorFilial();
+      const devolucoesVal = liveSummary.totalDevolucoes * getFatorFilial();
+      const baseLiquida = Math.max(0, bruto - devolucoesVal);
+      const impostosVal = Number((baseLiquida * 0.065).toFixed(2));
+      const recLiquida = Math.max(0, baseLiquida - impostosVal);
+      const cmvVal = Number((baseLiquida * 0.42).toFixed(2));
+      const lucroBrutoVal = recLiquida - cmvVal;
+      const despesasOp = (contasPagar || [])
+        .filter((c) => c.status === 'PAGO' || c.status === 'PENDENTE')
+        .reduce((acc, c) => acc + c.valorNominal, 0) * getFatorFilial();
+      const ebitdaVal = lucroBrutoVal - despesasOp;
+      const pct = (v: number) => (bruto > 0 ? Number(((v / bruto) * 100).toFixed(1)) : 0);
 
-        return [
-          { id: 'dre-1', codigoContabil: '1.0', descricao: 'Receita Operacional Bruta (Vendas)', tipo: 'RECEITA_BRUTA', valor: bruto, percentualSobreReceita: 100 },
-          { id: 'dre-dev', codigoContabil: '2.0', descricao: '(-) Devoluções e Cancelamentos de Vendas', tipo: 'DEDUCAO', valor: -devolucoesVal, percentualSobreReceita: pct(-devolucoesVal) },
-          { id: 'dre-2', codigoContabil: '2.1', descricao: '(-) Impostos sobre Vendas (Simples / ICMS)', tipo: 'DEDUCAO', valor: -impostosVal, percentualSobreReceita: pct(-impostosVal) },
-          { id: 'dre-3', codigoContabil: '3.0', descricao: '(=) Receita Operacional Líquida', tipo: 'RECEITA_LIQUIDA', valor: recLiquida, percentualSobreReceita: pct(recLiquida) },
-          { id: 'dre-4', codigoContabil: '4.0', descricao: '(-) Custo das Mercadorias Vendidas (CMV)', tipo: 'CMV', valor: -cmvVal, percentualSobreReceita: pct(-cmvVal) },
-          { id: 'dre-5', codigoContabil: '5.0', descricao: '(=) Lucro Bruto', tipo: 'LUCRO_BRUTO', valor: lucroBrutoVal, percentualSobreReceita: pct(lucroBrutoVal) },
-          { id: 'dre-6', codigoContabil: '6.0', descricao: '(-) Despesas Operacionais', tipo: 'DESPESA_OPERACIONAL', valor: -despesasOp, percentualSobreReceita: pct(-despesasOp) },
-          { id: 'dre-7', codigoContabil: '7.0', descricao: '(=) EBITDA / Lucro Líquido Real', tipo: 'EBITDA', valor: ebitdaVal, percentualSobreReceita: pct(ebitdaVal) },
-        ];
-      })()
+      return [
+        { id: 'dre-1', codigoContabil: '1.0', descricao: 'Receita Operacional Bruta (Vendas)', tipo: 'RECEITA_BRUTA', valor: bruto, percentualSobreReceita: 100 },
+        { id: 'dre-dev', codigoContabil: '2.0', descricao: '(-) Devoluções e Cancelamentos de Vendas', tipo: 'DEDUCAO', valor: -devolucoesVal, percentualSobreReceita: pct(-devolucoesVal) },
+        { id: 'dre-2', codigoContabil: '2.1', descricao: '(-) Impostos sobre Vendas (Simples / ICMS)', tipo: 'DEDUCAO', valor: -impostosVal, percentualSobreReceita: pct(-impostosVal) },
+        { id: 'dre-3', codigoContabil: '3.0', descricao: '(=) Receita Operacional Líquida', tipo: 'RECEITA_LIQUIDA', valor: recLiquida, percentualSobreReceita: pct(recLiquida) },
+        { id: 'dre-4', codigoContabil: '4.0', descricao: '(-) Custo das Mercadorias Vendidas (CMV)', tipo: 'CMV', valor: -cmvVal, percentualSobreReceita: pct(-cmvVal) },
+        { id: 'dre-5', codigoContabil: '5.0', descricao: '(=) Lucro Bruto', tipo: 'LUCRO_BRUTO', valor: lucroBrutoVal, percentualSobreReceita: pct(lucroBrutoVal) },
+        { id: 'dre-6', codigoContabil: '6.0', descricao: '(-) Despesas Operacionais', tipo: 'DESPESA_OPERACIONAL', valor: -despesasOp, percentualSobreReceita: pct(-despesasOp) },
+        { id: 'dre-7', codigoContabil: '7.0', descricao: '(=) EBITDA / Lucro Líquido Real', tipo: 'EBITDA', valor: ebitdaVal, percentualSobreReceita: pct(ebitdaVal) },
+      ];
+    })()
     : INITIAL_DRE_DATA.map((row) => ({
-        ...row,
-        valor: row.valor * fator,
-        detalhes: row.detalhes?.map((d) => ({
-          ...d,
-          valor: d.valor * fator,
-        })),
-      }));
+      ...row,
+      valor: row.valor * fator,
+      detalhes: row.detalhes?.map((d) => ({
+        ...d,
+        valor: d.valor * fator,
+      })),
+    }));
 
   const receitaBruta = dreCalculada.find((r) => r.tipo === 'RECEITA_BRUTA')?.valor || 0;
   const cmv = Math.abs(dreCalculada.find((r) => r.tipo === 'CMV')?.valor || 0);
@@ -131,11 +131,10 @@ export const DreGerencialTab: React.FC = () => {
                 <button
                   key={p}
                   onClick={() => setPeriodo(p)}
-                  className={`px-3 py-1 text-xs rounded-lg font-medium transition-colors ${
-                    periodo === p 
-                      ? 'bg-amber-500 text-zinc-950 font-bold shadow-sm' 
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
+                  className={`px-3 py-1 text-xs rounded-lg font-medium transition-colors ${periodo === p
+                    ? 'bg-amber-500 text-zinc-950 font-bold shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
                 >
                   {p === 'HOJE' ? 'Hoje' : p === 'SEMANA' ? 'Últimos 7d' : p === 'MES' ? 'Mês Vigente' : p === 'TRIMESTRE' ? 'Trimestre' : 'Ano 2026'}
                 </button>
@@ -155,11 +154,10 @@ export const DreGerencialTab: React.FC = () => {
                 <button
                   key={f.id}
                   onClick={() => setFilial(f.id)}
-                  className={`px-3 py-1 text-xs rounded-lg font-medium transition-colors ${
-                    filial === f.id
-                      ? 'bg-zinc-200 text-zinc-950 font-bold'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
+                  className={`px-3 py-1 text-xs rounded-lg font-medium transition-colors ${filial === f.id
+                    ? 'bg-zinc-200 text-zinc-950 font-bold'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
                 >
                   {f.label}
                 </button>
@@ -259,11 +257,10 @@ export const DreGerencialTab: React.FC = () => {
 
             return (
               <div key={linha.id} className={linha.destaque ? 'bg-zinc-950/50' : ''}>
-                <div 
+                <div
                   onClick={() => hasDetails && toggleRow(linha.id)}
-                  className={`p-4 flex items-center justify-between transition-colors ${
-                    hasDetails ? 'cursor-pointer hover:bg-zinc-800/40' : ''
-                  }`}
+                  className={`p-4 flex items-center justify-between transition-colors ${hasDetails ? 'cursor-pointer hover:bg-zinc-800/40' : ''
+                    }`}
                 >
                   <div className="flex items-center gap-3">
                     {hasDetails ? (
@@ -276,11 +273,10 @@ export const DreGerencialTab: React.FC = () => {
                     <span className="font-mono text-xs text-zinc-500 font-bold w-10">
                       {linha.codigoContabil}
                     </span>
-                    <span className={`text-sm ${
-                      linha.isTotalizador 
-                        ? 'font-black text-zinc-100 uppercase tracking-wide' 
-                        : 'font-normal text-zinc-300'
-                    }`}>
+                    <span className={`text-sm ${linha.isTotalizador
+                      ? 'font-black text-zinc-100 uppercase tracking-wide'
+                      : 'font-normal text-zinc-300'
+                      }`}>
                       {linha.descricao}
                     </span>
                   </div>
@@ -297,8 +293,8 @@ export const DreGerencialTab: React.FC = () => {
                         linha.tipo === 'EBITDA'
                           ? 'text-emerald-400 text-base font-black'
                           : isPositive
-                          ? 'text-zinc-100'
-                          : 'text-rose-400'
+                            ? 'text-zinc-100'
+                            : 'text-rose-400'
                       }>
                         R$ {linha.valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </span>
