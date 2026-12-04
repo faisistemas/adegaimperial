@@ -856,14 +856,14 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                 </div>
                 <div className="divide-y divide-zinc-900 pt-1">
                   {(selectedOrderDetails.items || []).map((it, idx) => {
-                    const isPack = it.saleMode === 'FARDO' || it.saleMode === 'ATACADO' || Boolean(it.isWholesale);
+                    const isPack = it.saleMode === 'FARDO';
                     const packUnits = it.unitsPerPack || it.product?.unitsPerPackage || it.product?.fatorConversaoEmbalagem || 1;
                     const modeLabel = it.comboSelection
                       ? `Combo (${it.comboSelection.comboCategory})`
                       : it.isDose
                       ? 'Dose Fracionada'
                       : isPack && packUnits > 1
-                      ? `${it.saleMode === 'ATACADO' || it.isWholesale ? 'Atacado' : 'Fardo'} (${packUnits} un)`
+                      ? `Fardo (${packUnits} un)`
                       : 'Unidade';
                     return (
                     <div key={idx} className="py-1.5 flex justify-between gap-2">

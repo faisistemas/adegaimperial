@@ -355,10 +355,7 @@ async function startServer() {
                 ? Number(existingProd.stock_units)
                 : Number(p.stockUnits || 0);
 
-              const isPackSale =
-                item.saleMode === 'FARDO' ||
-                item.saleMode === 'ATACADO' ||
-                Boolean(item.isWholesale);
+              const isPackSale = item.saleMode === 'FARDO';
               const packFactor = isPackSale
                 ? Math.max(1, Number(item.unitsPerPack || p.unitsPerPackage || p.fatorConversaoEmbalagem || 1))
                 : 1;

@@ -656,7 +656,7 @@ export function generatePdvReceipt(
   items.forEach((item, idx) => {
     const itemNum = String(idx + 1).padStart(3, '0');
     const barcode = getProductBarcode(item.product, idx);
-    const isPack = item.saleMode === 'FARDO' || item.saleMode === 'ATACADO' || Boolean(item.isWholesale);
+    const isPack = item.saleMode === 'FARDO';
     const packSize = item.unitsPerPack || item.product?.unitsPerPackage || item.product?.fatorConversaoEmbalagem || 1;
     const unit = item.isDose
       ? 'ML'
@@ -668,7 +668,7 @@ export function generatePdvReceipt(
     const rawDesc = item.isDose
       ? `DOSE ${item.product?.doseVolumeMl || 50}ML ${item.product.name.toUpperCase()}`
       : isPack && packSize > 1
-      ? `${item.product.name.toUpperCase()} (${unit} ${packSize}UN${item.saleMode === 'ATACADO' || item.isWholesale ? ' ATACADO' : ''})`
+      ? `${item.product.name.toUpperCase()} (${unit} ${packSize}UN)`
       : item.product.name.toUpperCase();
     const truncatedDesc = `${rawDesc} ${unit}`.substring(0, widthMm === 80 ? 24 : 14);
     const totPrice = (item.totalPrice ?? (item.quantity * item.unitPrice)).toFixed(2).replace('.', ',');
@@ -780,7 +780,7 @@ export function generatePdvReceipt(
           .map((item, index) => {
             const itemNum = String(index + 1).padStart(3, '0');
             const barcode = getProductBarcode(item.product, index);
-            const isPack = item.saleMode === 'FARDO' || item.saleMode === 'ATACADO' || Boolean(item.isWholesale);
+            const isPack = item.saleMode === 'FARDO';
             const packSize = item.unitsPerPack || item.product?.unitsPerPackage || item.product?.fatorConversaoEmbalagem || 1;
             const unit = item.isDose
               ? 'ML'
@@ -792,7 +792,7 @@ export function generatePdvReceipt(
             const desc = item.isDose
               ? `DOSE ${item.product?.doseVolumeMl || 50}ML ${item.product.name.toUpperCase()}`
               : isPack && packSize > 1
-              ? `${item.product.name.toUpperCase()} (${unit} ${packSize}UN${item.saleMode === 'ATACADO' || item.isWholesale ? ' ATACADO' : ''})`
+              ? `${item.product.name.toUpperCase()} (${unit} ${packSize}UN)`
               : `${item.product.name.toUpperCase()} ${unit}`;
             const totPrice = (item.totalPrice ?? (item.quantity * item.unitPrice)).toFixed(2).replace('.', ',');
             const qty = item.quantity ?? 1;

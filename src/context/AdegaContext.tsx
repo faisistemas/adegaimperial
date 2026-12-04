@@ -628,8 +628,6 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     prods.forEach((p) => {
       meta[p.id] = {
         packPrice: p.packPrice,
-        wholesalePrice: p.wholesalePrice,
-        minWholesaleQty: p.minWholesaleQty,
         saleType: p.saleType,
         unitsPerPackage: p.unitsPerPackage ?? p.fatorConversaoEmbalagem,
         packagingBarcode: p.packagingBarcode,
@@ -1058,7 +1056,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       } catch (e) {}
 
-      // 6. Carrega produtos do Supabase (e metadados estendidos como preço de atacado)
+      // 6. Carrega produtos do Supabase (e metadados estendidos de embalagem)
       try {
         let fetchedProducts: Product[] = [];
         let productMetaMap: Record<string, Partial<Product>> = {};
@@ -2739,12 +2737,9 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           venderChoppTorneira(tap.id, 0.5 * item.quantity);
         }
       } else if (!item.weightKg) {
-        // 4. Venda por unidade, fardo ou atacado (estoque sempre armazenado e debitado em unidades)
+        // 4. Venda por unidade ou fardo (estoque sempre armazenado e debitado em unidades)
         const targetProd = workingProducts.get(item.product.id) || { ...item.product };
-        const isPackSale =
-          item.saleMode === 'FARDO' ||
-          item.saleMode === 'ATACADO' ||
-          Boolean(item.isWholesale);
+        const isPackSale = item.saleMode === 'FARDO';
         const packFactor = isPackSale
           ? Math.max(1, Number(item.unitsPerPack) || getUnitsPerPackage(targetProd))
           : 1;
@@ -2769,7 +2764,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             dataHora: movTimeStr,
             usuarioNome: currentUser.name,
             documentoRef: newOrder.code,
-            motivo: `Venda ${isPackSale ? (item.isWholesale ? 'Atacado' : 'Fardo') : 'Unidade'} - Pedido ${newOrder.code}`,
+            motivo: `Venda ${isPackSale ? 'Fardo' : 'Unidade'} - Pedido ${newOrder.code}`,
             custoUnitario: Number(targetProd.costPrice) || 0,
           });
         }
@@ -2778,7 +2773,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // 5. Gestão de Vasilhames Retornáveis
       if (item.product.exigeVasilhame) {
         const packFactor =
-          item.saleMode === 'FARDO' || item.saleMode === 'ATACADO' || item.isWholesale
+          item.saleMode === 'FARDO'
             ? Math.max(1, Number(item.unitsPerPack) || getUnitsPerPackage(item.product))
             : 1;
         setVasilhames(vas => vas.map(v => v.produtoId === item.product.id ? {
@@ -3124,10 +3119,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             void syncProductsStockToCloud(returnedProductsList);
           }
         } else {
-          const isPackSale =
-            orderItem.saleMode === 'FARDO' ||
-            orderItem.saleMode === 'ATACADO' ||
-            Boolean(orderItem.isWholesale);
+          const isPackSale = orderItem.saleMode === 'FARDO';
           const packFactor = isPackSale
             ? Math.max(1, Number(orderItem.unitsPerPack) || getUnitsPerPackage(orderItem.product))
             : 1;

@@ -41,20 +41,6 @@ export function getNormalPackPrice(product: Partial<Product>): number {
   return Number((unitPrice * units).toFixed(2));
 }
 
-export function getWholesalePackPrice(product: Partial<Product>): number {
-  const explicitWholesale = Number(product.wholesalePrice);
-  if (Number.isFinite(explicitWholesale) && explicitWholesale > 0) {
-    return Number(explicitWholesale.toFixed(2));
-  }
-  return getNormalPackPrice(product);
-}
-
-export function getMinWholesaleQty(product: Partial<Product>): number {
-  const raw = Number(product.minWholesaleQty ?? 2);
-  if (!Number.isFinite(raw) || raw < 1) return 2;
-  return Math.floor(raw);
-}
-
 export function getStockBreakdown(product: Partial<Product>): {
   totalUnits: number;
   unitsPerPackage: number;
@@ -70,27 +56,19 @@ export function getStockBreakdown(product: Partial<Product>): {
 
 export function resolvePackPricing(
   product: Partial<Product>,
-  packQty: number,
-  forceWholesale: boolean = false
+  packQty: number
 ): {
   unitPrice: number;
-  isWholesaleApplied: boolean;
-  minWholesaleQty: number;
   unitsPerPackage: number;
   unitsDeducted: number;
   totalPrice: number;
 } {
   const safeQty = Math.max(1, Math.floor(Number(packQty) || 1));
   const unitsPerPackage = getUnitsPerPackage(product);
-  const minWholesaleQty = getMinWholesaleQty(product);
-  const hasWholesale = Number(product.wholesalePrice) > 0;
-  const isWholesaleApplied = hasWholesale && (forceWholesale || safeQty >= minWholesaleQty);
-  const unitPrice = isWholesaleApplied ? getWholesalePackPrice(product) : getNormalPackPrice(product);
+  const unitPrice = getNormalPackPrice(product);
 
   return {
     unitPrice,
-    isWholesaleApplied,
-    minWholesaleQty,
     unitsPerPackage,
     unitsDeducted: safeQty * unitsPerPackage,
     totalPrice: Number((safeQty * unitPrice).toFixed(2)),

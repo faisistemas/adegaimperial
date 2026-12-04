@@ -13,8 +13,6 @@ import {
   getUnitsPerPackage,
   getPackLabel,
   getNormalPackPrice,
-  getWholesalePackPrice,
-  getMinWholesaleQty,
 } from '../../utils/packaging';
 import { ModalMovimentacaoEstoque } from './ModalMovimentacaoEstoque';
 import { ModalHistoricoMovimentacoes } from './ModalHistoricoMovimentacoes';
@@ -100,8 +98,6 @@ export const ProdutosCatalogoTab: React.FC = () => {
     price: 5.00,
     costPrice: 3.00,
     packPrice: 50.00,
-    wholesalePrice: 48.00,
-    minWholesaleQty: 2,
     saleType: 'AMBOS',
     unitsPerPackage: 12,
     targetMarkupPercent: 65,
@@ -172,8 +168,6 @@ export const ProdutosCatalogoTab: React.FC = () => {
       price: 5.00,
       costPrice: 3.00,
       packPrice: 50.00,
-      wholesalePrice: 48.00,
-      minWholesaleQty: 2,
       saleType: 'UNIDADE',
       unitsPerPackage: 1,
       targetMarkupPercent: 65,
@@ -214,8 +208,6 @@ export const ProdutosCatalogoTab: React.FC = () => {
       saleType: resolvedSaleType,
       unitsPerPackage: resolvedUnitsPerPack,
       packPrice: p.packPrice || (resolvedUnitsPerPack > 1 ? Number((price * resolvedUnitsPerPack).toFixed(2)) : 0),
-      wholesalePrice: p.wholesalePrice || 0,
-      minWholesaleQty: p.minWholesaleQty ?? 2,
       targetMarkupPercent: Number(markup.toFixed(1)),
       marginPercent: Number(margin.toFixed(1)),
       tipoEmbalagem: p.tipoEmbalagem || (resolvedSaleType === 'CAIXA' ? 'CAIXA' : resolvedUnitsPerPack > 1 ? 'FARDO' : 'UN'),
@@ -252,12 +244,6 @@ export const ProdutosCatalogoTab: React.FC = () => {
     const resolvedPackPrice = requiresPackQty && Number(formData.packPrice) > 0
       ? Number(formData.packPrice)
       : undefined;
-    const resolvedWholesalePrice = Number(formData.wholesalePrice) > 0
-      ? Number(formData.wholesalePrice)
-      : undefined;
-    const resolvedMinWholesaleQty = requiresPackQty || resolvedWholesalePrice
-      ? Math.max(1, Math.floor(Number(formData.minWholesaleQty ?? 2) || 2))
-      : undefined;
 
     if (editingProduct) {
       // Update
@@ -271,8 +257,6 @@ export const ProdutosCatalogoTab: React.FC = () => {
         price: Number(formData.price) || 0,
         costPrice: Number(formData.costPrice) || 0,
         packPrice: resolvedPackPrice,
-        wholesalePrice: resolvedWholesalePrice,
-        minWholesaleQty: resolvedMinWholesaleQty,
         saleType,
         unitsPerPackage,
         targetMarkupPercent: formData.targetMarkupPercent ? Number(formData.targetMarkupPercent) : undefined,
@@ -308,8 +292,6 @@ export const ProdutosCatalogoTab: React.FC = () => {
         price: Number(formData.price) || 0,
         costPrice: Number(formData.costPrice) || 0,
         packPrice: resolvedPackPrice,
-        wholesalePrice: resolvedWholesalePrice,
-        minWholesaleQty: resolvedMinWholesaleQty,
         saleType,
         unitsPerPackage,
         targetMarkupPercent: formData.targetMarkupPercent ? Number(formData.targetMarkupPercent) : undefined,
@@ -891,7 +873,7 @@ export const ProdutosCatalogoTab: React.FC = () => {
                         R$ {(prod.costPrice ?? 0).toFixed(2)}
                       </td>
 
-                      {/* Retail / Pack / Wholesale Price */}
+                      {/* Retail / Pack Price */}
                       <td className="p-3.5 text-right">
                         <div className="font-mono font-bold text-white text-sm">
                           R$ {(prod.price ?? 0).toFixed(2)} <span className="text-[10px] text-zinc-500 font-normal">/un</span>
@@ -899,11 +881,6 @@ export const ProdutosCatalogoTab: React.FC = () => {
                         {(prod.packPrice ?? 0) > 0 && (
                           <div className="text-[10px] font-mono text-amber-300">
                             {getPackLabel(prod)}: R$ {getNormalPackPrice(prod).toFixed(2)}
-                          </div>
-                        )}
-                        {prod.wholesalePrice !== undefined && prod.wholesalePrice > 0 && (
-                          <div className="text-[10px] font-mono text-cyan-400">
-                            Atacado ({getMinWholesaleQty(prod)}+): R$ {getWholesalePackPrice(prod).toFixed(2)}
                           </div>
                         )}
                       </td>
@@ -1284,13 +1261,13 @@ export const ProdutosCatalogoTab: React.FC = () => {
                 </div>
               </div>
 
-              {/* Seção 3: Preços Diferentes & Regra de Atacado */}
+              {/* Seção 3: Preços do Produto */}
               <div className="space-y-3 border-t border-zinc-800/80 pt-4">
                 <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
                   <DollarSign className="w-3.5 h-3.5" />
-                  <span>3. Preços Diferentes & Regra de Atacado</span>
+                  <span>3. Preços do Produto</span>
                 </h4>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="text-[11px] font-semibold text-zinc-300 block mb-1">Preço de Custo Un. (R$)</label>
                     <input
@@ -1338,34 +1315,9 @@ export const ProdutosCatalogoTab: React.FC = () => {
                       className="w-full bg-zinc-950 border border-amber-500/40 rounded-lg px-3 py-2 text-xs text-amber-200 font-mono font-bold focus:outline-none focus:border-amber-500"
                     />
                   </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold text-cyan-300 block mb-1">Preço Atacado p/ Fardo (R$)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={formData.wholesalePrice ?? 0}
-                      onChange={(e) => setFormData({ ...formData, wholesalePrice: Number(e.target.value) })}
-                      placeholder="Ex: 48.00"
-                      className="w-full bg-zinc-950 border border-cyan-500/40 rounded-lg px-3 py-2 text-xs text-cyan-300 font-mono font-bold focus:outline-none focus:border-cyan-400"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold text-cyan-400 block mb-1">Qtd. Mín. Atacado (fardos)</label>
-                    <input
-                      type="number"
-                      step={1}
-                      min={1}
-                      value={formData.minWholesaleQty ?? 2}
-                      onChange={(e) => setFormData({ ...formData, minWholesaleQty: Math.max(1, Number(e.target.value) || 1) })}
-                      className="w-full bg-zinc-950 border border-cyan-500/40 rounded-lg px-3 py-2 text-xs text-cyan-300 font-mono font-bold focus:outline-none focus:border-cyan-400"
-                    />
-                  </div>
                 </div>
 
-                {/* Preview da Regra de Conversão & Atacado */}
+                {/* Preview da Regra de Conversão */}
                 {formData.saleType && formData.saleType !== 'UNIDADE' && (
                   <div className="bg-cyan-500/10 border border-cyan-500/30 p-3 rounded-lg text-[11px] text-cyan-200 space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1376,11 +1328,6 @@ export const ProdutosCatalogoTab: React.FC = () => {
                         Estoque equivalente: {Math.floor((Number(formData.stockUnits) || 0) / Math.max(1, Number(formData.unitsPerPackage) || 1))} {formData.saleType === 'CAIXA' ? 'caixa(s)' : 'fardo(s)'}
                       </span>
                     </div>
-                    {(Number(formData.wholesalePrice) || 0) > 0 && (
-                      <div className="text-cyan-300">
-                        Regra de atacado: abaixo de {formData.minWholesaleQty ?? 2} fardo(s) = R$ {(Number(formData.packPrice) || (Number(formData.price) || 0) * Math.max(1, Number(formData.unitsPerPackage) || 1)).toFixed(2)} | a partir de <strong>{formData.minWholesaleQty ?? 2} fardos</strong> = <strong>R$ {(Number(formData.wholesalePrice) || 0).toFixed(2)} cada</strong>.
-                      </div>
-                    )}
                   </div>
                 )}
 

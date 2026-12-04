@@ -14,8 +14,6 @@ import {
   canSellByPack,
   getPackLabel,
   getNormalPackPrice,
-  getWholesalePackPrice,
-  getMinWholesaleQty,
   resolvePackPricing,
 } from '../../utils/packaging';
 import {
@@ -49,13 +47,12 @@ export const PdvView: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [saleMode, setSaleMode] = useState<'VAREJO' | 'ATACADO'>('VAREJO');
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [mobileTab, setMobileTab] = useState<'CATALOG' | 'CART'>('CATALOG');
   const [stockAlert, setStockAlert] = useState<string | null>(null);
 
-  // Modal de seleção Unidade / Fardo / Atacado ao clicar no produto
+  // Modal de seleção Unidade / Fardo ao clicar no produto
   const [saleSelectorProduct, setSaleSelectorProduct] = useState<Product | null>(null);
   const [selectorMode, setSelectorMode] = useState<CartSaleMode>('UNIDADE');
   const [selectorQty, setSelectorQty] = useState<number>(1);
@@ -155,11 +152,9 @@ export const PdvView: React.FC = () => {
             } else {
               const mode: CartSaleMode =
                 isPackBarcode && canSellByPack(matchedProduct)
-                  ? (saleMode === 'ATACADO' ? 'ATACADO' : 'FARDO')
+                  ? 'FARDO'
                   : !canSellByUnit(matchedProduct) && canSellByPack(matchedProduct)
-                  ? (saleMode === 'ATACADO' ? 'ATACADO' : 'FARDO')
-                  : saleMode === 'ATACADO' && canSellByPack(matchedProduct)
-                  ? 'ATACADO'
+                  ? 'FARDO'
                   : 'UNIDADE';
               handleAddToCart(matchedProduct, false, undefined, mode, 1);
             }
@@ -227,7 +222,7 @@ export const PdvView: React.FC = () => {
         return;
       }
       if (it.isDose || it.weightKg) return;
-      const factor = it.saleMode === 'FARDO' || it.saleMode === 'ATACADO' || it.isWholesale
+      const factor = it.saleMode === 'FARDO'
         ? Math.max(1, Number(it.unitsPerPack) || 1)
         : 1;
       map.set(it.product.id, (map.get(it.product.id) || 0) + it.quantity * factor);
@@ -300,59 +295,16 @@ export const PdvView: React.FC = () => {
     ]);
   };
 
-  // Toggle between Retail (Varejo) and Wholesale (Atacado) updating eligible items already in cart
-  const handleChangeSaleMode = (nextMode: 'VAREJO' | 'ATACADO') => {
-    setSaleMode(nextMode);
-    setCartItems((prev) =>
-      prev.map((item) => {
-        if (item.isDose || item.weightKg) return item;
-        const isPackLine = item.saleMode === 'FARDO' || item.saleMode === 'ATACADO' || canSellByPack(item.product);
-        if (isPackLine && canSellByPack(item.product)) {
-          const pricing = resolvePackPricing(item.product, item.quantity, nextMode === 'ATACADO');
-          return {
-            ...item,
-            saleMode: pricing.isWholesaleApplied ? 'ATACADO' : 'FARDO',
-            isWholesale: pricing.isWholesaleApplied,
-            unitsPerPack: pricing.unitsPerPackage,
-            unitPrice: pricing.unitPrice,
-            totalPrice: pricing.totalPrice,
-          };
-        }
-
-        const hasWholesale = Boolean(item.product.wholesalePrice && item.product.wholesalePrice > 0);
-        if (!hasWholesale) return item;
-
-        const useWholesale = nextMode === 'ATACADO';
-        const nextUnitPrice = useWholesale
-          ? Number(item.product.wholesalePrice)
-          : Number(item.product.price) || 0;
-        return {
-          ...item,
-          saleMode: useWholesale ? 'ATACADO' : 'UNIDADE',
-          isWholesale: useWholesale,
-          unitsPerPack: 1,
-          unitPrice: nextUnitPrice,
-          totalPrice: item.quantity * nextUnitPrice,
-        };
-      })
-    );
-  };
-
   const openProductSaleSelector = (product: Product) => {
     const allowUnit = canSellByUnit(product);
     const allowPack = canSellByPack(product);
-    const initialMode: CartSaleMode =
-      !allowUnit && allowPack
-        ? (saleMode === 'ATACADO' && Number(product.wholesalePrice) > 0 ? 'ATACADO' : 'FARDO')
-        : saleMode === 'ATACADO' && allowPack
-        ? 'ATACADO'
-        : 'UNIDADE';
+    const initialMode: CartSaleMode = !allowUnit && allowPack ? 'FARDO' : 'UNIDADE';
     setSelectorMode(initialMode);
-    setSelectorQty(initialMode === 'ATACADO' ? getMinWholesaleQty(product) : 1);
+    setSelectorQty(1);
     setSaleSelectorProduct(product);
   };
 
-  // Cart operations (suporta Unidade, Fardo e Atacado com conversão e regra automática de quantidade mínima)
+  // Cart operations (suporta Unidade e Fardo/Caixa com conversão automática de estoque)
   const handleAddToCart = (
     product: Product,
     isDose: boolean = false,
@@ -391,7 +343,6 @@ export const PdvView: React.FC = () => {
             product,
             quantity: addQty,
             isDose,
-            isWholesale: false,
             saleMode: 'UNIDADE',
             unitsPerPack: 1,
             weightKg,
@@ -406,15 +357,15 @@ export const PdvView: React.FC = () => {
 
     const allowUnit = canSellByUnit(product);
     const allowPack = canSellByPack(product);
-    let targetMode: CartSaleMode = explicitMode || (saleMode === 'ATACADO' && (allowPack || Number(product.wholesalePrice) > 0) ? 'ATACADO' : 'UNIDADE');
+    let targetMode: CartSaleMode = explicitMode || 'UNIDADE';
     if (targetMode === 'UNIDADE' && !allowUnit && allowPack) {
       targetMode = 'FARDO';
     }
-    if ((targetMode === 'FARDO' || targetMode === 'ATACADO') && !allowPack && !Number(product.wholesalePrice)) {
+    if (targetMode === 'FARDO' && !allowPack) {
       targetMode = 'UNIDADE';
     }
 
-    const isPackTransaction = (targetMode === 'FARDO' || targetMode === 'ATACADO') && allowPack;
+    const isPackTransaction = targetMode === 'FARDO' && allowPack;
     const unitsPerPack = isPackTransaction ? Math.max(1, getStockBreakdown(product).unitsPerPackage) : 1;
     const unitsNeeded = addQty * unitsPerPack;
     const availableUnits = Math.max(0, Number(product.stockUnits) || 0);
@@ -432,9 +383,9 @@ export const PdvView: React.FC = () => {
 
     const existingIndex = cartItems.findIndex((item) => {
       if (item.product.id !== product.id || item.isDose || item.weightKg) return false;
-      const itemIsPack = item.saleMode === 'FARDO' || item.saleMode === 'ATACADO';
+      const itemIsPack = item.saleMode === 'FARDO';
       if (isPackTransaction) return itemIsPack;
-      return item.saleMode !== 'FARDO' && item.saleMode !== 'ATACADO' && !item.isWholesale;
+      return item.saleMode !== 'FARDO';
     });
 
     if (existingIndex > -1) {
@@ -443,13 +394,11 @@ export const PdvView: React.FC = () => {
           if (idx !== existingIndex) return item;
           const newQty = item.quantity + addQty;
           if (isPackTransaction) {
-            const forceWholesale = targetMode === 'ATACADO' || item.saleMode === 'ATACADO' || saleMode === 'ATACADO';
-            const pricing = resolvePackPricing(product, newQty, forceWholesale);
+            const pricing = resolvePackPricing(product, newQty);
             return {
               ...item,
               quantity: newQty,
-              saleMode: pricing.isWholesaleApplied ? 'ATACADO' : 'FARDO',
-              isWholesale: pricing.isWholesaleApplied,
+              saleMode: 'FARDO',
               unitsPerPack: pricing.unitsPerPackage,
               unitPrice: pricing.unitPrice,
               totalPrice: pricing.totalPrice,
@@ -463,15 +412,14 @@ export const PdvView: React.FC = () => {
         })
       );
     } else if (isPackTransaction) {
-      const pricing = resolvePackPricing(product, addQty, targetMode === 'ATACADO' || saleMode === 'ATACADO');
+      const pricing = resolvePackPricing(product, addQty);
       setCartItems((prev) => [
         ...prev,
         {
           product,
           quantity: addQty,
           isDose: false,
-          isWholesale: pricing.isWholesaleApplied,
-          saleMode: pricing.isWholesaleApplied ? 'ATACADO' : 'FARDO',
+          saleMode: 'FARDO',
           unitsPerPack: pricing.unitsPerPackage,
           unitPrice: pricing.unitPrice,
           discount: 0,
@@ -479,16 +427,14 @@ export const PdvView: React.FC = () => {
         },
       ]);
     } else {
-      const useUnitWholesale = targetMode === 'ATACADO' && Number(product.wholesalePrice) > 0;
-      const unitPrice = useUnitWholesale ? Number(product.wholesalePrice) : Number(product.price) || 0;
+      const unitPrice = Number(product.price) || 0;
       setCartItems((prev) => [
         ...prev,
         {
           product,
           quantity: addQty,
           isDose: false,
-          isWholesale: useUnitWholesale,
-          saleMode: useUnitWholesale ? 'ATACADO' : 'UNIDADE',
+          saleMode: 'UNIDADE',
           unitsPerPack: 1,
           unitPrice,
           discount: 0,
@@ -524,7 +470,7 @@ export const PdvView: React.FC = () => {
         }
       } else if (!targetItem.isDose && !targetItem.weightKg && delta > 0) {
         const factor =
-          targetItem.saleMode === 'FARDO' || targetItem.saleMode === 'ATACADO' || targetItem.isWholesale
+          targetItem.saleMode === 'FARDO'
             ? Math.max(1, Number(targetItem.unitsPerPack) || 1)
             : 1;
         const availableUnits = Math.max(0, Number(targetItem.product.stockUnits) || 0);
@@ -543,16 +489,14 @@ export const PdvView: React.FC = () => {
       return prev.map((item, i) => {
         if (i !== index) return item;
         const isPackLine =
-          (item.saleMode === 'FARDO' || item.saleMode === 'ATACADO') &&
+          item.saleMode === 'FARDO' &&
           canSellByPack(item.product);
         if (isPackLine) {
-          // Aplica ou reverte regra automática de atacado ao atingir/sair da quantidade mínima
-          const pricing = resolvePackPricing(item.product, newQty, saleMode === 'ATACADO');
+          const pricing = resolvePackPricing(item.product, newQty);
           return {
             ...item,
             quantity: newQty,
-            saleMode: pricing.isWholesaleApplied ? 'ATACADO' : 'FARDO',
-            isWholesale: pricing.isWholesaleApplied,
+            saleMode: 'FARDO',
             unitsPerPack: pricing.unitsPerPackage,
             unitPrice: pricing.unitPrice,
             totalPrice: pricing.totalPrice,
@@ -660,36 +604,8 @@ export const PdvView: React.FC = () => {
     <div className="flex-1 flex flex-col lg:flex-row h-full min-h-0 overflow-hidden bg-zinc-950">
       {/* Products Selection Section (Left / Center) */}
       <div className={`${mobileTab === 'CATALOG' ? 'flex' : 'hidden lg:flex'} flex-1 flex-col min-w-0 min-h-0 h-full overflow-hidden border-r border-zinc-800/80`}>
-        {/* Cash Status & Peripheral Quick Actions Bar + Modo Varejo / Atacado */}
-        <div className="px-3 sm:px-4 py-2 border-b border-zinc-800/80 bg-zinc-950 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-          {/* Seletor Varejo / Atacado */}
-          <div className="flex items-center gap-1 bg-zinc-900 p-0.5 rounded-lg border border-zinc-800">
-            <button
-              type="button"
-              id="btn-modo-varejo"
-              onClick={() => handleChangeSaleMode('VAREJO')}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                saleMode === 'VAREJO'
-                  ? 'bg-amber-500 text-zinc-950 shadow'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Varejo
-            </button>
-            <button
-              type="button"
-              id="btn-modo-atacado"
-              onClick={() => handleChangeSaleMode('ATACADO')}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer ${
-                saleMode === 'ATACADO'
-                  ? 'bg-cyan-500 text-zinc-950 shadow'
-                  : 'text-zinc-400 hover:text-cyan-300'
-              }`}
-              title="Aplicar preço de Atacado / Caixa aos produtos elegíveis"
-            >
-              <span>Atacado</span>
-            </button>
-          </div>
+        {/* Cash Status & Peripheral Quick Actions Bar */}
+        <div className="px-3 sm:px-4 py-2 border-b border-zinc-800/80 bg-zinc-950 flex flex-wrap items-center justify-end gap-2 text-xs shrink-0">
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 scrollbar-none">
             <button
@@ -930,9 +846,6 @@ export const PdvView: React.FC = () => {
             const allowPack = canSellByPack(product);
             const packLabel = getPackLabel(product);
             const normalPackPrice = getNormalPackPrice(product);
-            const wholesalePackPrice = getWholesalePackPrice(product);
-            const minWholesaleQty = getMinWholesaleQty(product);
-            const hasWholesalePrice = Boolean(product.wholesalePrice && product.wholesalePrice > 0);
 
             return (
               <div
@@ -940,12 +853,12 @@ export const PdvView: React.FC = () => {
                 onClick={() => {
                   if (product.isWeighed) {
                     handleOpenScale(product);
-                  } else if (allowPack || hasWholesalePrice) {
+                  } else if (allowPack) {
                     openProductSaleSelector(product);
                   }
                 }}
                 className={`bg-zinc-900 border border-zinc-800 rounded-2xl p-3 flex flex-col justify-between hover:border-zinc-700 transition-all group shadow-sm hover:shadow-lg ${
-                  (allowPack || hasWholesalePrice || product.isWeighed) ? 'cursor-pointer' : ''
+                  (allowPack || product.isWeighed) ? 'cursor-pointer' : ''
                 }`}
               >
                 <div>
@@ -1061,28 +974,6 @@ export const PdvView: React.FC = () => {
                           >
                             <Plus className="w-3 h-3" />
                             <span>{packLabel}</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Linha Atacado (com quantidade mínima e opção de seleção detalhada) */}
-                      {hasWholesalePrice && (
-                        <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-zinc-800/40">
-                          <div>
-                            <span className="text-[10px] text-cyan-400 block">
-                              Atacado ({allowPack ? `${minWholesaleQty}+ ${packLabel.toLowerCase()}s` : 'unid.'}):
-                            </span>
-                            <span className="text-xs font-bold font-mono text-cyan-300">
-                              R$ {wholesalePackPrice.toFixed(2)}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => openProductSaleSelector(product)}
-                            className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/40 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                            <span>Atacado</span>
                           </button>
                         </div>
                       )}
@@ -1215,10 +1106,6 @@ export const PdvView: React.FC = () => {
                         {item.comboSelection.adjustmentTotal > 0 ? ` + Adic R$ ${item.comboSelection.adjustmentTotal.toFixed(2)}` : ''}
                         {item.comboSelection.extrasTotal > 0 ? ` + Extras R$ ${item.comboSelection.extrasTotal.toFixed(2)}` : ''})
                       </span>
-                    ) : item.saleMode === 'ATACADO' || item.isWholesale ? (
-                      <span className="text-cyan-400 font-semibold">
-                        Atacado{item.unitsPerPack && item.unitsPerPack > 1 ? ` (${getPackLabel(item.product)} ${item.unitsPerPack} un → ${item.quantity * item.unitsPerPack} un)` : ''}
-                      </span>
                     ) : item.saleMode === 'FARDO' ? (
                       <span className="text-amber-300 font-semibold">
                         {getPackLabel(item.product)} ({item.unitsPerPack || 1} un → {item.quantity * (item.unitsPerPack || 1)} un)
@@ -1338,23 +1225,19 @@ export const PdvView: React.FC = () => {
         </div>
       </div>
 
-      {/* Modal de Seleção: Unidade / Fardo / Atacado com Conversão e Regra Automática */}
+      {/* Modal de Seleção: Unidade / Fardo com Conversão Automática */}
       {saleSelectorProduct && (() => {
         const prod = saleSelectorProduct;
         const breakdown = getStockBreakdown(prod);
         const allowUnit = canSellByUnit(prod);
         const allowPack = canSellByPack(prod);
         const packLabel = getPackLabel(prod);
-        const hasWholesale = Number(prod.wholesalePrice) > 0;
-        const minWholesaleQty = getMinWholesaleQty(prod);
         const safeQty = Math.max(1, Math.floor(Number(selectorQty) || 1));
 
-        const isPackMode = selectorMode === 'FARDO' || (selectorMode === 'ATACADO' && allowPack);
-        const packPricing = resolvePackPricing(prod, safeQty, selectorMode === 'ATACADO');
+        const isPackMode = selectorMode === 'FARDO' && allowPack;
+        const packPricing = resolvePackPricing(prod, safeQty);
         const unitPriceSelected = isPackMode
           ? packPricing.unitPrice
-          : selectorMode === 'ATACADO' && hasWholesale
-          ? getWholesalePackPrice(prod)
           : Number(prod.price) || 0;
         const unitsToDeduct = isPackMode ? packPricing.unitsDeducted : safeQty;
         const totalSelected = Number((safeQty * unitPriceSelected).toFixed(2));
@@ -1404,7 +1287,7 @@ export const PdvView: React.FC = () => {
                   <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block">
                     Tipo de Venda:
                   </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       disabled={!allowUnit}
@@ -1432,27 +1315,6 @@ export const PdvView: React.FC = () => {
                       <div className="text-xs">{packLabel}</div>
                       <div className="font-mono text-[11px] mt-0.5">
                         {allowPack ? `R$ ${getNormalPackPrice(prod).toFixed(2)}` : 'N/A'}
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!hasWholesale}
-                      onClick={() => {
-                        setSelectorMode('ATACADO');
-                        if (allowPack && selectorQty < minWholesaleQty) {
-                          setSelectorQty(minWholesaleQty);
-                        }
-                      }}
-                      className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                        selectorMode === 'ATACADO'
-                          ? 'bg-cyan-500/15 border-cyan-500 text-cyan-300 font-bold'
-                          : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700'
-                      }`}
-                    >
-                      <div className="text-xs">Atacado</div>
-                      <div className="font-mono text-[11px] mt-0.5">
-                        {hasWholesale ? `R$ ${getWholesalePackPrice(prod).toFixed(2)}` : 'N/A'}
                       </div>
                     </button>
                   </div>
@@ -1493,19 +1355,6 @@ export const PdvView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Mensagem de regra automática de atacado */}
-                {isPackMode && hasWholesale && (
-                  <div className={`p-2.5 rounded-lg border text-[11px] ${
-                    packPricing.isWholesaleApplied
-                      ? 'bg-cyan-500/10 border-cyan-500/40 text-cyan-300'
-                      : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-                  }`}>
-                    {packPricing.isWholesaleApplied
-                      ? `Preço de atacado aplicado: R$ ${unitPriceSelected.toFixed(2)} por ${packLabel.toLowerCase()}!`
-                      : `Adicione ${minWholesaleQty} ou mais ${packLabel.toLowerCase()}s para ativar automaticamente o preço de atacado (R$ ${getWholesalePackPrice(prod).toFixed(2)}).`}
-                  </div>
-                )}
-
                 {exceedsStock && (
                   <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-[11px] font-semibold">
                     A quantidade selecionada ({unitsToDeduct} un) excede o estoque disponível ({remainingAfterCart} un restantes).
@@ -1533,11 +1382,7 @@ export const PdvView: React.FC = () => {
                       type="button"
                       disabled={exceedsStock}
                       onClick={() => {
-                        const finalMode: CartSaleMode =
-                          isPackMode && packPricing.isWholesaleApplied
-                            ? 'ATACADO'
-                            : selectorMode;
-                        handleAddToCart(prod, false, undefined, finalMode, safeQty);
+                        handleAddToCart(prod, false, undefined, selectorMode, safeQty);
                         setSaleSelectorProduct(null);
                       }}
                       className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-zinc-700 disabled:text-zinc-400 text-zinc-950 font-bold cursor-pointer"

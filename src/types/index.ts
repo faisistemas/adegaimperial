@@ -51,7 +51,7 @@ export interface CategoryItem {
 
 export type ProductType = 'SIMPLES' | 'DOSE' | 'COMBO' | 'VASILHAME';
 export type ProductSaleType = 'UNIDADE' | 'FARDO' | 'CAIXA' | 'AMBOS';
-export type CartSaleMode = 'UNIDADE' | 'FARDO' | 'ATACADO';
+export type CartSaleMode = 'UNIDADE' | 'FARDO';
 export type UnitOfMeasure = 'UN' | 'ML' | 'L' | 'KG' | 'LT' | 'GF' | 'FD' | 'CX' | 'PK';
 
 export interface Product {
@@ -64,8 +64,6 @@ export interface Product {
   price: number; // Preço unitário de venda varejo
   costPrice: number; // Preço de custo unitário
   packPrice?: number; // Preço normal do fardo / caixa
-  wholesalePrice?: number; // Preço de atacado por fardo / caixa
-  minWholesaleQty?: number; // Quantidade mínima de fardos/caixas para atacado automático
   saleType?: ProductSaleType; // 'UNIDADE' | 'FARDO' | 'CAIXA' | 'AMBOS'
   unitsPerPackage?: number; // Quantidade de unidades dentro do fardo / caixa
   targetMarkupPercent?: number; // Markup planejado (%)
@@ -98,7 +96,6 @@ export interface CartItem {
   product: Product;
   quantity: number;
   isDose: boolean;
-  isWholesale?: boolean;
   saleMode?: CartSaleMode;
   unitsPerPack?: number;
   weightKg?: number; // Se vendido por peso

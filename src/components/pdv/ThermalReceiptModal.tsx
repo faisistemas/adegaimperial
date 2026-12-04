@@ -144,7 +144,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ isOpen
               <tbody>
                 {items.map((item, idx) => {
                   const itemNum = String(idx + 1).padStart(3, '0');
-                  const isPack = item.saleMode === 'FARDO' || item.saleMode === 'ATACADO' || Boolean(item.isWholesale);
+                  const isPack = item.saleMode === 'FARDO';
                   const packSize = item.unitsPerPack || item.product?.unitsPerPackage || item.product?.fatorConversaoEmbalagem || 1;
                   const unit = item.isDose
                     ? 'ML'
@@ -156,7 +156,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({ isOpen
                   const desc = item.isDose
                     ? `DOSE ${item.product?.doseVolumeMl || 50}ML ${item.product?.name?.toUpperCase() || ''}`
                     : isPack && packSize > 1
-                    ? `${item.product?.name?.toUpperCase() || ''} (${unit} ${packSize}UN${item.saleMode === 'ATACADO' || item.isWholesale ? ' ATACADO' : ''})`
+                    ? `${item.product?.name?.toUpperCase() || ''} (${unit} ${packSize}UN)`
                     : `${item.product?.name?.toUpperCase() || ''} ${unit}`;
                   const totPrice = (item.totalPrice ?? (item.quantity * item.unitPrice)).toFixed(2).replace('.', ',');
                   const barcode = item.product?.barcode && item.product.barcode.length >= 8 
