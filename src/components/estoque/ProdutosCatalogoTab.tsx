@@ -1452,7 +1452,7 @@ export const ProdutosCatalogoTab: React.FC = () => {
                   </label>
 
                   {formData.isFractionable && (
-                    <div className="grid grid-cols-3 gap-3 p-3 bg-zinc-950 rounded-lg border border-purple-500/30">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-zinc-950 rounded-lg border border-purple-500/30">
                       <div>
                         <label className="text-[10px] text-zinc-400 block mb-1">Volume Garrafa (ml)</label>
                         <input

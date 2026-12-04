@@ -159,7 +159,7 @@ export const CreditoDigitalModal: React.FC<CreditoDigitalModalProps> = ({ isOpen
                 )}
 
                 {/* Quick values */}
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {[20, 50, 100, 200].map((val) => (
                     <button
                       key={val}
@@ -179,7 +179,7 @@ export const CreditoDigitalModal: React.FC<CreditoDigitalModalProps> = ({ isOpen
                 {/* Payment Method */}
                 <div>
                   <label className="text-[11px] text-zinc-400 block mb-1">Forma de Pagamento da Recarga</label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => setPaymentMethod('PIX')}

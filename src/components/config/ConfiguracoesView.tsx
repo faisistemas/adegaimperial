@@ -856,7 +856,7 @@ export const ConfiguracoesView: React.FC = () => {
             {horarios.map((item, index) => (
               <div key={index} className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-3 bg-zinc-950 rounded-xl border border-zinc-800 gap-3 text-xs">
                 <span className="font-semibold text-white min-w-[140px]">{item.dia}</span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-zinc-500">Abertura:</span>
                   <input
                     type="time"

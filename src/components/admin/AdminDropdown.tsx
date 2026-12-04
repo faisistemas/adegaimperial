@@ -96,7 +96,7 @@ export const AdminDropdown: React.FC<AdminDropdownProps> = ({
         <button
           type="button"
           onClick={() => setIsOpen(!isOpen)}
-          className={`flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all cursor-pointer border ${
+          className={`flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all cursor-pointer border ${
             isOpen
               ? 'bg-zinc-800 text-white border-zinc-700 shadow-md ring-1 ring-zinc-700'
               : 'bg-zinc-900/90 hover:bg-zinc-850 text-zinc-200 border-zinc-800 hover:border-zinc-700'
@@ -116,15 +116,15 @@ export const AdminDropdown: React.FC<AdminDropdownProps> = ({
             </svg>
           </div>
 
-          <span className="font-semibold tracking-tight text-zinc-100 max-w-[120px] truncate">
+          <span className="font-semibold tracking-tight text-zinc-100 max-w-[78px] sm:max-w-[130px] truncate">
             {currentUser?.name || 'Admin'}
           </span>
-          <ChevronDown className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-150 ${isOpen ? 'rotate-180 text-white' : ''}`} />
+          <ChevronDown className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-150 shrink-0 ${isOpen ? 'rotate-180 text-white' : ''}`} />
         </button>
 
         {/* Menu Dropdown exatamente como na imagem */}
         {isOpen && (
-          <div className="absolute right-0 mt-2 w-48 sm:w-52 bg-[#121316] border border-zinc-800/90 rounded-2xl shadow-2xl p-1.5 z-50 animate-in fade-in zoom-in-95 duration-150 divide-y divide-zinc-800/40">
+          <div className="absolute right-0 mt-2 w-48 sm:w-52 max-w-[calc(100vw-1rem)] bg-[#121316] border border-zinc-800/90 rounded-2xl shadow-2xl p-1.5 z-50 animate-in fade-in zoom-in-95 duration-150 divide-y divide-zinc-800/40">
             <div className="space-y-0.5">
               {/* 1. Usuarios (Apenas Administrador) */}
               {(currentUser?.role === 'SUPER_ADMIN' || currentUser?.name?.toLowerCase().includes('admin')) && (

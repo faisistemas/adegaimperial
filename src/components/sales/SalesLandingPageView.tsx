@@ -119,7 +119,7 @@ export const SalesLandingPageView: React.FC<SalesLandingPageViewProps> = ({
       {/* 2. HERO SECTION */}
       <section className="relative pt-12 pb-20 px-4 sm:px-8 max-w-7xl mx-auto overflow-hidden">
         {/* Glow ambient background */}
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[400px] bg-gradient-to-b from-amber-500/10 via-amber-700/5 to-transparent blur-3xl pointer-events-none" />
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-[800px] h-[400px] bg-gradient-to-b from-amber-500/10 via-amber-700/5 to-transparent blur-3xl pointer-events-none" />
 
         <div className="relative text-center max-w-4xl mx-auto space-y-6">
           {/* Trust pill */}

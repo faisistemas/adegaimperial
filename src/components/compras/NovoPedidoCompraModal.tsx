@@ -288,8 +288,8 @@ export const NovoPedidoCompraModal: React.FC<NovoPedidoCompraModalProps> = ({
                 Nenhum item incluído no pedido ainda. Selecione os produtos acima.
               </div>
             ) : (
-              <div className="border border-zinc-800 rounded-xl overflow-hidden">
-                <table className="w-full text-xs text-left">
+              <div className="border border-zinc-800 rounded-xl overflow-x-auto">
+                <table className="w-full text-xs text-left min-w-[520px]">
                   <thead className="bg-zinc-950 text-zinc-400 uppercase font-mono text-[10px]">
                     <tr>
                       <th className="p-3">Produto</th>

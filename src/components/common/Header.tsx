@@ -63,14 +63,14 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="w-8 h-8 rounded-lg overflow-hidden border border-amber-500/30 bg-zinc-950 shrink-0">
             <img src={systemLogo || "/logo.jpg"} alt="AdeGaswg" className="w-full h-full object-cover" />
           </div>
-          <span className="font-serif font-black text-xs sm:text-sm text-zinc-100 tracking-tight truncate">
+          <span className="font-serif font-black text-xs sm:text-sm text-zinc-100 tracking-tight truncate max-w-[115px] sm:max-w-[200px]">
             {activeStore?.name || 'AdeGaswg'}
           </span>
         </div>
       </div>
 
       {/* Center & Right Actions */}
-      <div className="flex items-center gap-1.5 sm:gap-2 md:gap-3 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-2 md:gap-3 shrink-0">
         {/* Cardápio Online QR Simulator */}
         <button
           id="btn-open-cardapio-qr"

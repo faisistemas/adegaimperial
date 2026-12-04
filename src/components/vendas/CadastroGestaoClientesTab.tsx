@@ -910,7 +910,7 @@ export const CadastroGestaoClientesTab: React.FC = () => {
 
             <div className="p-6 overflow-y-auto space-y-4 text-xs">
               {/* Cards de Resumo */}
-              <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
                 <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800">
                   <span className="text-[10px] text-zinc-500 block uppercase">Total Gasto</span>
                   <span className="font-bold text-emerald-400 text-sm">

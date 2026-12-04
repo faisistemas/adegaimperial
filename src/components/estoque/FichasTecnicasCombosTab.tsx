@@ -317,7 +317,7 @@ export const FichasTecnicasCombosTab: React.FC = () => {
                   </div>
 
                   {/* Financial Metrics Strip */}
-                  <div className="grid grid-cols-4 gap-2 bg-zinc-950 p-3 rounded-lg border border-zinc-800/80 mb-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-zinc-950 p-3 rounded-lg border border-zinc-800/80 mb-4">
                     <div>
                       <p className="text-[10px] text-zinc-400 uppercase font-semibold">Custo (CMV)</p>
                       <p className="text-sm font-bold text-zinc-200 font-mono">R$ {(ficha.custoTotalInsumos ?? 0).toFixed(2)}</p>

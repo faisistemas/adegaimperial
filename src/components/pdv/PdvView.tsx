@@ -1139,7 +1139,7 @@ export const PdvView: React.FC = () => {
       </div>
 
       {/* Dynamic Cart Panel (Right) */}
-      <div className={`${mobileTab === 'CART' ? 'flex flex-1' : 'hidden lg:flex'} w-full lg:w-96 bg-zinc-900 border-t lg:border-t-0 lg:border-l border-zinc-800 flex-col justify-between shrink-0 shadow-2xl h-full min-h-0 overflow-hidden`}>
+      <div className={`${mobileTab === 'CART' ? 'flex flex-1' : 'hidden lg:flex'} w-full lg:w-[340px] xl:w-96 bg-zinc-900 border-t lg:border-t-0 lg:border-l border-zinc-800 flex-col justify-between shrink-0 shadow-2xl h-full min-h-0 overflow-hidden`}>
         {/* Cart Header */}
         <div className="p-3 sm:p-4 border-b border-zinc-800 bg-zinc-950 shrink-0">
           <div className="flex items-center justify-between mb-2.5 lg:hidden">
@@ -1362,8 +1362,8 @@ export const PdvView: React.FC = () => {
         const exceedsStock = breakdown.totalUnits > 0 && unitsToDeduct > remainingAfterCart;
 
         return (
-          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-md w-full shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-md w-full max-h-[92dvh] overflow-y-auto shadow-2xl animate-in fade-in zoom-in-95 duration-150">
               <div className="px-5 py-4 border-b border-zinc-800 bg-zinc-950 flex items-center justify-between">
                 <div className="min-w-0 pr-3">
                   <p className="text-[11px] uppercase tracking-wider font-bold text-amber-400">Selecionar Tipo de Venda</p>
@@ -1404,7 +1404,7 @@ export const PdvView: React.FC = () => {
                   <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 block">
                     Tipo de Venda:
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <button
                       type="button"
                       disabled={!allowUnit}

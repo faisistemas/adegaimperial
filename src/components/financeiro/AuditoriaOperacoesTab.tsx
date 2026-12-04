@@ -88,7 +88,7 @@ export const AuditoriaOperacoesTab: React.FC = () => {
 
       {/* Barra de Filtros e Busca */}
       <div className="bg-zinc-900/80 border border-zinc-800 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-4 shadow-lg">
-        <div className="flex items-center gap-3 flex-1 min-w-[280px]">
+        <div className="flex items-center gap-3 flex-1 min-w-[200px] w-full sm:w-auto">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input

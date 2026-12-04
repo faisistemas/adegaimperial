@@ -96,4 +96,26 @@ html.light [data-no-invert] {
   filter: invert(1) hue-rotate(180deg);
 }
 
+/* Hide horizontal scrollbar on pill navigation bars while keeping touch/wheel scroll */
+.scrollbar-none::-webkit-scrollbar,
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none,
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+/* Prevent tall centered modals from clipping top/bottom on compact phones or 1366x768 notebooks */
+.fixed.inset-0.flex.items-center.justify-center {
+  overflow-y: auto;
+}
+.fixed.inset-0.flex.items-center.justify-center > *:not(.fixed) {
+  max-height: 92dvh;
+  overflow-y: auto;
+  margin-top: auto;
+  margin-bottom: auto;
+}
+
 

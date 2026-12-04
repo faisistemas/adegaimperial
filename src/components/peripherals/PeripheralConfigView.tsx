@@ -276,7 +276,7 @@ export const PeripheralConfigView: React.FC = () => {
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
                   Formato de Bits (Data / Parity / Stop)
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <select
                     value={peripheralSettings.scale.dataBits}
                     onChange={(e) => updateScaleConfig({ dataBits: Number(e.target.value) })}
@@ -354,7 +354,7 @@ export const PeripheralConfigView: React.FC = () => {
                   <span>{testTare > 0 ? `TARA: ${testTare.toFixed(3)} kg` : 'SEM TARA'}</span>
                 </div>
 
-                <div className="font-mono font-black text-5xl sm:text-6xl text-emerald-300 tracking-wider my-2">
+                <div className="font-mono font-black text-4xl sm:text-6xl text-emerald-300 tracking-wider my-2">
                   {effectiveNetWeight.toFixed(3)} <span className="text-xl font-medium text-emerald-400">kg</span>
                 </div>
 
@@ -392,7 +392,7 @@ export const PeripheralConfigView: React.FC = () => {
                   className="w-full accent-amber-500 cursor-pointer"
                 />
 
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {[0.5, 1.0, 2.5, 5.0].map((w) => (
                     <button
                       key={w}
@@ -407,7 +407,7 @@ export const PeripheralConfigView: React.FC = () => {
               </div>
             </div>
 
-            <div className="pt-4 border-t border-zinc-800 flex items-center gap-2">
+            <div className="pt-4 border-t border-zinc-800 flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleApplyTare}

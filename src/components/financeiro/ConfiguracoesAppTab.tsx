@@ -229,8 +229,8 @@ export const ConfiguracoesAppTab: React.FC = () => {
                 />
               </div>
 
-              <div className="md:col-span-2 grid grid-cols-3 gap-3">
-                <div className="col-span-2">
+              <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
                   <label className="text-xs text-zinc-400 block mb-1">Logradouro / Rua</label>
                   <input
                     type="text"
@@ -250,7 +250,7 @@ export const ConfiguracoesAppTab: React.FC = () => {
                 </div>
               </div>
 
-              <div className="md:col-span-2 grid grid-cols-3 gap-3">
+              <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="text-xs text-zinc-400 block mb-1">Bairro</label>
                   <input

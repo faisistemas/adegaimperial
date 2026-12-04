@@ -145,7 +145,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onOpenSalesPage }) => {
         />
 
         {/* Dynamic View Container */}
-        <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative">
+        <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative pb-[calc(4.15rem+env(safe-area-inset-bottom,0px))] lg:pb-0">
           {renderActiveView()}
         </main>
       </div>

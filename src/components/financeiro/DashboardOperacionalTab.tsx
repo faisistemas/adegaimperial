@@ -189,7 +189,7 @@ export const DashboardOperacionalTab: React.FC<DashboardOperacionalProps> = ({ o
             <span className="text-xs text-zinc-400 font-mono">Pico às 20h-22h</span>
           </div>
 
-          <div className="grid grid-cols-6 gap-3 items-end h-48 pt-4">
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-3 items-end min-h-[12rem] sm:h-48 pt-4">
             {faixasHorarias.map((faixa, idx) => {
               const alturaPct = Math.round((faixa.valor / maxFaixa) * 100);
               return (

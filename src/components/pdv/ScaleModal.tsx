@@ -133,7 +133,7 @@ export const ScaleModal: React.FC<ScaleModalProps> = ({ isOpen, onClose, product
               </div>
             </div>
 
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
               {[0.25, 0.5, 1.0, 2.5, 5.0].map((w) => (
                 <button
                   key={w}

@@ -265,8 +265,8 @@ export const RecebimentoMercadoriasTab: React.FC = () => {
               {/* Itens Conferidos */}
               <div>
                 <h4 className="text-xs font-semibold text-zinc-300 mb-2">Produtos e Lotes Rastreáveis</h4>
-                <div className="border border-zinc-800 rounded-xl overflow-hidden">
-                  <table className="w-full text-xs text-left">
+                <div className="border border-zinc-800 rounded-xl overflow-x-auto">
+                  <table className="w-full text-xs text-left min-w-[520px]">
                     <thead className="bg-zinc-950 text-zinc-400 uppercase font-mono text-[10px]">
                       <tr>
                         <th className="p-2.5">Produto</th>

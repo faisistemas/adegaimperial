@@ -167,7 +167,7 @@ export const ModalHistoricoMovimentacoes: React.FC<ModalHistoricoMovimentacoesPr
           </div>
 
           {/* Mini Cards de Estatísticas */}
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div className="p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-center">
               <span className="text-[10px] text-zinc-400 font-semibold block uppercase">Total Entradas</span>
               <span className="text-base font-black font-mono text-emerald-400">+{stats.totalEntradas} un</span>
@@ -237,7 +237,7 @@ export const ModalHistoricoMovimentacoes: React.FC<ModalHistoricoMovimentacoesPr
         </div>
 
         {/* Tabela de Movimentações */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-auto">
           {movimentacoes.length === 0 ? (
             <div className="p-10 text-center text-zinc-500 text-xs space-y-2">
               <History className="w-8 h-8 mx-auto text-zinc-600 opacity-60" />
