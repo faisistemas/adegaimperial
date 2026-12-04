@@ -42,12 +42,12 @@ export const INITIAL_PRODUCTS: Product[] = [];
 export const INITIAL_TABLES: Table[] = Array.from({ length: 12 }, (_, i) => ({
   id: i + 1,
   number: i + 1,
-  name: `Mesa ${String(i + 1).padStart(2, '0')} - ${i < 4 ? 'Salão' : i < 8 ? 'Deck Externo' : 'VIP Mezanino'}`,
+  name: `Mesa ${String(i + 1).padStart(2, '0')} - ${i < 3 ? 'Salão' : i < 6 ? 'Deck Externo' : i < 9 ? 'Balcão VIP' : 'VIP Mezanino'}`,
   status: 'FREE',
   guestsCount: 0,
-  capacity: i < 4 ? 4 : i < 8 ? 6 : 8,
+  capacity: i < 3 ? 4 : i < 6 ? 6 : i < 9 ? 2 : 8,
   totalAmount: 0,
-  sector: i < 4 ? 'SALAO_PRINCIPAL' : i < 8 ? 'DECK_EXTERNO' : 'MEZANINO',
+  sector: i < 3 ? 'SALAO_PRINCIPAL' : i < 6 ? 'DECK_EXTERNO' : i < 9 ? 'BALCAO_VIP' : 'MEZANINO',
   posX: 120 + (i % 4) * 160,
   posY: 100 + Math.floor(i / 4) * 140,
   items: []

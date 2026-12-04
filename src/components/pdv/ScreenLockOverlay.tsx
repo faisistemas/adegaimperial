@@ -362,7 +362,7 @@ export const ScreenLockOverlay: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 select-none overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 overflow-y-auto">
       <div className="w-full max-w-[390px] bg-[#111317] border border-[#26282d] rounded-[28px] p-5 sm:p-7 shadow-2xl shadow-black/95 flex flex-col relative animate-in zoom-in-95 duration-200 my-auto">
         
         {/* Header com Logo ADEGASWG Gestão & PDV */}

@@ -313,6 +313,18 @@ export const MesasView: React.FC = () => {
     return Math.abs(t1.number - t2.number) <= 2;
   };
 
+  const resolveTableSector = (table: Table): TableSector => {
+    if (table.sector) return table.sector;
+    const lowerName = (table.name || '').toLowerCase();
+    if (lowerName.includes('deck')) return 'DECK_EXTERNO';
+    if (lowerName.includes('balc')) return 'BALCAO_VIP';
+    if (lowerName.includes('mezanino') || lowerName.includes('vip')) return 'MEZANINO';
+    if (table.number <= 3) return 'SALAO_PRINCIPAL';
+    if (table.number <= 6) return 'DECK_EXTERNO';
+    if (table.number <= 9) return 'BALCAO_VIP';
+    return 'MEZANINO';
+  };
+
   const getSectorLabel = (sector?: TableSector): string => {
     switch (sector) {
       case 'SALAO_PRINCIPAL': return 'Salão Principal';
@@ -370,7 +382,7 @@ export const MesasView: React.FC = () => {
 
   const filteredTables = (selectedSector === 'ALL'
     ? (tables || [])
-    : (tables || []).filter((t) => t.sector === selectedSector)) || [];
+    : (tables || []).filter((t) => resolveTableSector(t) === selectedSector)) || [];
 
   const draggedTableObj = draggedTableId ? ((tables || []).find((t) => t.id === draggedTableId) || null) : null;
 
@@ -381,8 +393,9 @@ export const MesasView: React.FC = () => {
         {/* Alternador de Modo */}
         <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-xl p-1 text-xs">
           <button
+            type="button"
             onClick={() => setViewMode('GRID')}
-            className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition-all flex items-center gap-1.5 ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition-all flex items-center gap-1.5 cursor-pointer ${
               viewMode === 'GRID'
                 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
                 : 'text-zinc-400 hover:text-zinc-200'
@@ -392,8 +405,9 @@ export const MesasView: React.FC = () => {
             <span>Grade</span>
           </button>
           <button
+            type="button"
             onClick={() => setViewMode('FLOOR_PLAN')}
-            className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition-all flex items-center gap-1.5 ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition-all flex items-center gap-1.5 cursor-pointer ${
               viewMode === 'FLOOR_PLAN'
                 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
                 : 'text-zinc-400 hover:text-zinc-200'
@@ -437,8 +451,9 @@ export const MesasView: React.FC = () => {
           ].map((sec) => (
             <button
               key={sec.id}
-              onClick={() => setSelectedSector(sec.id as any)}
-              className={`px-3 py-1.5 rounded-xl text-xs whitespace-nowrap transition-colors shrink-0 ${
+              type="button"
+              onClick={() => setSelectedSector(sec.id as 'ALL' | TableSector)}
+              className={`px-3 py-1.5 rounded-xl text-xs whitespace-nowrap transition-colors shrink-0 cursor-pointer ${
                 selectedSector === sec.id
                   ? 'bg-zinc-100 text-zinc-950 font-bold shadow'
                   : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
@@ -509,6 +524,11 @@ export const MesasView: React.FC = () => {
 
       {/* RENDER VIEW: Grade de Mesas ou Planta Baixa Setorizada */}
       {viewMode === 'GRID' ? (
+        filteredTables.length === 0 ? (
+          <div className="p-8 rounded-2xl bg-zinc-900/50 border border-dashed border-zinc-800 text-center text-xs text-zinc-400">
+            Nenhuma mesa encontrada no setor <strong>{selectedSector === 'ALL' ? 'selecionado' : getSectorLabel(selectedSector)}</strong>.
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
           {(filteredTables || []).map((table) => {
             const badge = getStatusBadge(table.status);
@@ -764,12 +784,15 @@ export const MesasView: React.FC = () => {
             );
           })}
         </div>
+        )
       ) : (
         /* VISTA: MAPA ARQUITETÔNICO DO SALÃO POR SETORES */
         <div className="space-y-6">
-          {(['SALAO_PRINCIPAL', 'DECK_EXTERNO', 'BALCAO_VIP', 'MEZANINO'] as TableSector[]).map((setorKey) => {
-            const setorTables = (tables || []).filter((t) => t.sector === setorKey);
-            if (setorTables.length === 0) return null;
+          {(['SALAO_PRINCIPAL', 'DECK_EXTERNO', 'BALCAO_VIP', 'MEZANINO'] as TableSector[])
+            .filter((setorKey) => selectedSector === 'ALL' || setorKey === selectedSector)
+            .map((setorKey) => {
+            const setorTables = (tables || []).filter((t) => resolveTableSector(t) === setorKey);
+            if (setorTables.length === 0 && selectedSector === 'ALL') return null;
 
             return (
               <div key={setorKey} className="p-5 rounded-3xl bg-zinc-900/60 border border-zinc-800/80 space-y-4">
@@ -786,6 +809,11 @@ export const MesasView: React.FC = () => {
                   </span>
                 </div>
 
+                {setorTables.length === 0 ? (
+                  <div className="p-6 rounded-2xl border border-dashed border-zinc-800 text-center text-xs text-zinc-500">
+                    Nenhuma mesa alocada no setor {getSectorLabel(setorKey)}.
+                  </div>
+                ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   {(setorTables || []).map((table) => {
                     const badge = getStatusBadge(table.status);
@@ -912,12 +940,13 @@ export const MesasView: React.FC = () => {
                             </p>
                           </div>
                         ) : (
-                          <p className="text-[11px] text-zinc-600 text-center py-2 italic">Mesa disponível no {getSectorLabel(table.sector)}</p>
+                          <p className="text-[11px] text-zinc-600 text-center py-2 italic">Mesa disponível no {getSectorLabel(resolveTableSector(table))}</p>
                         )}
                       </motion.div>
                     );
                   })}
                 </div>
+                )}
               </div>
             );
           })}

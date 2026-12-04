@@ -76,7 +76,7 @@ export const Header: React.FC<HeaderProps> = ({
           id="btn-open-cardapio-qr"
           type="button"
           onClick={handleOpenCardapio}
-          className="flex items-center gap-1.5 p-1.5 sm:px-3 sm:py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-850 active:bg-zinc-750 text-zinc-200 hover:text-white border border-zinc-800 hover:border-amber-500/40 text-xs transition-all cursor-pointer shadow-sm group select-none"
+          className="flex items-center gap-1.5 p-1.5 sm:px-3 sm:py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-850 active:bg-zinc-750 text-zinc-200 hover:text-white border border-zinc-800 hover:border-amber-500/40 text-xs transition-all cursor-pointer shadow-sm group"
           title="Ver como o cliente enxerga no celular ao escanear o QR Code da mesa"
         >
           <div className="p-1 rounded-md bg-amber-500/10 group-hover:bg-amber-500/20 text-amber-400 shrink-0">

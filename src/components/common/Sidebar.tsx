@@ -232,7 +232,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <aside className={`
         fixed lg:relative top-0 lg:top-auto left-0 h-full
         w-72 sm:w-80 lg:w-64 bg-zinc-950 border-r border-zinc-800/80 flex flex-col justify-between shrink-0 
-        select-none z-50 lg:z-30 transition-transform duration-300 ease-in-out shadow-2xl lg:shadow-none
+        select-text z-50 lg:z-30 transition-transform duration-300 ease-in-out shadow-2xl lg:shadow-none
         ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
       `}>
         {/* Sidebar Brand Header */}

@@ -24,7 +24,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   return (
     <nav 
       aria-label="Navegação Rápida Mobile & Tablet"
-      className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-800/90 px-1 py-1.5 flex items-center justify-around select-none safe-area-bottom shadow-2xl"
+      className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-zinc-950/95 backdrop-blur-xl border-t border-zinc-800/90 px-1 py-1.5 flex items-center justify-around safe-area-bottom shadow-2xl"
     >
       {/* 1. PDV / Vendas */}
       <button

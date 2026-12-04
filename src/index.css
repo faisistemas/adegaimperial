@@ -107,6 +107,12 @@ html.light [data-no-invert] {
   -ms-overflow-style: none;
 }
 
+/* Allow selecting, copying, and pasting text across the entire system (including buttons/menus/cards) */
+html, body, #root, button, a, label, span, p, h1, h2, h3, h4, h5, h6, td, th, div, input, textarea, select {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+}
+
 /* Prevent tall centered modals from clipping top/bottom on compact phones or 1366x768 notebooks */
 .fixed.inset-0.flex.items-center.justify-center {
   overflow-y: auto;

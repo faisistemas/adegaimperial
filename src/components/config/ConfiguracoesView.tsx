@@ -1203,7 +1203,7 @@ export const ConfiguracoesView: React.FC = () => {
                   <div
                     key={mod.id}
                     onClick={() => togglePermission(mod.id)}
-                    className={`flex items-center justify-between p-3.5 rounded-xl border transition-all cursor-pointer select-none ${
+                    className={`flex items-center justify-between p-3.5 rounded-xl border transition-all cursor-pointer ${
                       isAllowed
                         ? 'bg-zinc-950/90 border-emerald-500/40 hover:border-emerald-500/70 shadow-sm'
                         : 'bg-zinc-950/40 border-zinc-800/60 opacity-60 hover:opacity-90'

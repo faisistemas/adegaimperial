@@ -494,7 +494,7 @@ export const CardapioQrModal: React.FC<CardapioQrModalProps> = ({ isOpen, onClos
             {/* Totem Card idêntico à imagem enviada pelo usuário, com tamanho e proporção perfeitos */}
             <div 
               id="totem-display-card"
-              className="w-full max-w-[245px] sm:max-w-[255px] mx-auto p-4 sm:p-5 rounded-[26px] bg-white border-2 border-amber-400 shadow-2xl flex flex-col items-center justify-center text-center select-none shrink-0"
+              className="w-full max-w-[245px] sm:max-w-[255px] mx-auto p-4 sm:p-5 rounded-[26px] bg-white border-2 border-amber-400 shadow-2xl flex flex-col items-center justify-center text-center shrink-0"
             >
               
               {/* Logomarca da Adega com fundo preto e bordas arredondadas */}

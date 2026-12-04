@@ -453,7 +453,7 @@ export const LoginPortalModal: React.FC<LoginPortalModalProps> = ({
 
         {/* LADO DIREITO: Foto da Loja AdeGaswg + Citação */}
         <div 
-          className="hidden lg:flex lg:w-[52%] relative bg-cover bg-center overflow-hidden flex-col justify-end p-8 sm:p-12 select-none"
+          className="hidden lg:flex lg:w-[52%] relative bg-cover bg-center overflow-hidden flex-col justify-end p-8 sm:p-12"
           style={{
             backgroundImage: `url('/adega-store-login-bg.jpg')`,
             backgroundPosition: 'center right',

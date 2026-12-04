@@ -108,7 +108,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ onOpenSalesPage }) => {
   };
 
   return (
-    <div className="flex h-screen h-[100dvh] w-full bg-zinc-950 text-zinc-100 overflow-hidden select-none font-sans antialiased">
+    <div className="flex h-screen h-[100dvh] w-full bg-zinc-950 text-zinc-100 overflow-hidden select-text font-sans antialiased">
       {/* Screen Lock Security Overlay */}
       <ScreenLockOverlay />
 
