@@ -12,12 +12,14 @@ import {
   getOrderReturnSummary,
 } from '../../utils/salesFinancials';
 import { parseOrderDateTime } from '../../utils/thermalPrinter';
+import { aggregateCopaoSalesReports } from '../../utils/copaoUtils';
 
 export const RelatoriosGerenciaisTab: React.FC = () => {
   const { 
     orders, 
     devolucoesVendas,
     products, 
+    copoes,
     contasPagar, 
     curvaAbcItens, 
     metasColaboradores 
@@ -409,6 +411,58 @@ export const RelatoriosGerenciaisTab: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Relatório Consolidado de Copões Vendidos no Período */}
+          {(() => {
+            const copaoRel = aggregateCopaoSalesReports(copoes || [], vendasFiltradas, devolucoesVendas);
+            if ((copoes || []).length === 0 && copaoRel.history.length === 0) return null;
+            return (
+              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-lg mt-4">
+                <div className="p-4 border-b border-zinc-800 bg-zinc-950 flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-bold text-sm text-amber-300">Relatório de Vendas — Copões & Composição</h4>
+                  <span className="text-xs font-mono text-zinc-400">
+                    {copaoRel.totalCopoesVendidos} copão(ões) • R$ {copaoRel.totalFaturamentoCopoes.toFixed(2)}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-zinc-300 min-w-[640px]">
+                    <thead className="bg-zinc-950/80 text-zinc-400 uppercase text-[11px] border-b border-zinc-800">
+                      <tr>
+                        <th className="py-2.5 px-4">Pedido</th>
+                        <th className="py-2.5 px-4">Copão Vendido</th>
+                        <th className="py-2.5 px-4 text-center">Qtd.</th>
+                        <th className="py-2.5 px-4 text-right">Valor de Venda</th>
+                        <th className="py-2.5 px-4">Composição Utilizada</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/70">
+                      {copaoRel.history.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-4 text-center text-zinc-500">
+                            Nenhuma venda de Copão no período selecionado.
+                          </td>
+                        </tr>
+                      ) : (
+                        copaoRel.history.map((h, i) => (
+                          <tr key={`${h.orderId}-${i}`} className="hover:bg-zinc-800/30">
+                            <td className="py-2.5 px-4 font-mono text-amber-300">{h.orderCode}</td>
+                            <td className="py-2.5 px-4 font-bold text-white">{h.copaoName}</td>
+                            <td className="py-2.5 px-4 text-center font-mono">{h.quantityNet}</td>
+                            <td className="py-2.5 px-4 text-right font-mono text-emerald-400 font-bold">
+                              R$ {h.revenueNet.toFixed(2)}
+                            </td>
+                            <td className="py-2.5 px-4 text-[11px] text-zinc-400">
+                              {h.composicao.map((c) => `${c.quantidade * h.quantityNet}${c.unidadeMedida} ${c.produtoNome}`).join(' + ')}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 

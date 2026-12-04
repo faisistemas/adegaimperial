@@ -6,7 +6,8 @@ import {
   ArrowRightLeft, Sliders, TrendingUp, TrendingDown, Upload
 } from 'lucide-react';
 import { useAdega } from '../../context/AdegaContext';
-import { Product, ProductCategory, ProductSaleType, ProductType, UnitOfMeasure } from '../../types';
+import { Product, ProductCategory, ProductSaleType, ProductType, UnitOfMeasure, CopaoItem } from '../../types';
+import { computeCopaoItemCost, getEffectiveBottleVolumeMl } from '../../utils/copaoUtils';
 import {
   getStockBreakdown,
   getSaleType,
@@ -49,7 +50,8 @@ export const ProdutosCatalogoTab: React.FC = () => {
     addProduct, 
     updateProduct, 
     deleteProduct, 
-    restockProduct 
+    restockProduct,
+    salvarCopao,
   } = useAdega();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -87,6 +89,16 @@ export const ProdutosCatalogoTab: React.FC = () => {
   };
 
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Seção ▶ Copão dentro de 5. Especialidades da Adega (Doses & Cascos)
+  const [copaoExpanded, setCopaoExpanded] = useState(false);
+  const [copaoNome, setCopaoNome] = useState('');
+  const [copaoBottleMl, setCopaoBottleMl] = useState(1000);
+  const [copaoDoseMl, setCopaoDoseMl] = useState(60);
+  const [copaoPreco, setCopaoPreco] = useState(35.0);
+  const [copaoAtivo, setCopaoAtivo] = useState(true);
+  const [copaoItens, setCopaoItens] = useState<CopaoItem[]>([]);
+  const [copaoItemSearch, setCopaoItemSearch] = useState('');
 
   // Form State for Product Add/Edit
   const [formData, setFormData] = useState<Partial<Product>>({
@@ -214,6 +226,10 @@ export const ProdutosCatalogoTab: React.FC = () => {
       fatorConversaoEmbalagem: resolvedUnitsPerPack,
       maxStock: p.maxStock || (p.minStockAlert * 4),
     });
+    setCopaoExpanded(false);
+    setCopaoNome('');
+    setCopaoItens([]);
+    setCopaoItemSearch('');
     setIsModalOpen(true);
   };
 
@@ -245,6 +261,7 @@ export const ProdutosCatalogoTab: React.FC = () => {
       ? Number(formData.packPrice)
       : undefined;
 
+    let savedPrincipal: Product;
     if (editingProduct) {
       // Update
       const updated: Product = {
@@ -279,6 +296,7 @@ export const ProdutosCatalogoTab: React.FC = () => {
         cstIcms: formData.cstIcms || '060',
       };
       updateProduct(updated);
+      savedPrincipal = updated;
       showToast(`Produto "${updated.name}" atualizado com sucesso!`);
     } else {
       // Create
@@ -314,7 +332,39 @@ export const ProdutosCatalogoTab: React.FC = () => {
         cstIcms: formData.cstIcms || '060',
       };
       addProduct(newProd);
+      savedPrincipal = newProd;
       showToast(`Produto "${newProd.name}" cadastrado com sucesso!`);
+    }
+
+    if (copaoExpanded && copaoNome.trim() && copaoPreco > 0) {
+      const bottleMl = Math.max(1, Number(copaoBottleMl) || 1000);
+      const doseMl = Math.max(1, Number(copaoDoseMl) || 60);
+      const principalItem: CopaoItem = {
+        id: `citem-base-${Date.now()}`,
+        produtoId: savedPrincipal.id,
+        produtoNome: savedPrincipal.name,
+        papel: 'OBRIGATORIO',
+        quantidade: doseMl,
+        unidadeMedida: 'ML',
+        controleEstoqueAtivo: true,
+        custoUnitarioEstimado: computeCopaoItemCost(
+          { produtoId: savedPrincipal.id, quantidade: doseMl, unidadeMedida: 'ML' },
+          [...products, savedPrincipal],
+          bottleMl
+        ),
+      };
+      const hasPrincipal = copaoItens.some((it) => it.papel === 'OBRIGATORIO');
+      salvarCopao({
+        nome: copaoNome.trim(),
+        categoria: 'Copão',
+        ativo: copaoAtivo,
+        bebidaPrincipalId: savedPrincipal.id,
+        bebidaPrincipalNome: savedPrincipal.name,
+        volumeGarrafaMl: bottleMl,
+        volumeDoseMl: doseMl,
+        precoCopao: Number(copaoPreco) || 0,
+        itens: hasPrincipal ? copaoItens : [principalItem, ...copaoItens],
+      });
     }
 
     setIsModalOpen(false);
@@ -1453,6 +1503,205 @@ export const ProdutosCatalogoTab: React.FC = () => {
                       />
                     </div>
                   )}
+
+                  {/* Nova Seção: ▶ Copão dentro de 5. Especialidades da Adega (Doses & Cascos) */}
+                  <div className="pt-2 border-t border-zinc-800/60">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextOpen = !copaoExpanded;
+                        setCopaoExpanded(nextOpen);
+                        if (nextOpen && copaoItens.length === 0) {
+                          const bottleVol = getEffectiveBottleVolumeMl(formData);
+                          const doseVol = Number(formData.doseVolumeMl) || 60;
+                          setCopaoBottleMl(bottleVol);
+                          setCopaoDoseMl(doseVol);
+                          if (!copaoNome && formData.name) {
+                            setCopaoNome(`Copão ${formData.name}`);
+                          }
+                          if (editingProduct) {
+                            setCopaoItens([
+                              {
+                                id: `citem-init-${Date.now()}`,
+                                produtoId: editingProduct.id,
+                                produtoNome: editingProduct.name,
+                                papel: 'OBRIGATORIO',
+                                quantidade: doseVol,
+                                unidadeMedida: 'ML',
+                                controleEstoqueAtivo: true,
+                              },
+                            ]);
+                          }
+                        }
+                      }}
+                      className="flex items-center gap-2 text-xs font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
+                    >
+                      <span>{copaoExpanded ? '▼' : '▶'} Copão (Montar Copão com esta bebida & complementos)</span>
+                    </button>
+
+                    {copaoExpanded && (
+                      <div className="mt-3 p-3.5 bg-zinc-950 rounded-xl border border-amber-500/30 space-y-3 text-xs">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div className="sm:col-span-2">
+                            <label className="text-[10px] text-zinc-400 block mb-1">Nome do Copão</label>
+                            <input
+                              type="text"
+                              value={copaoNome}
+                              onChange={(e) => setCopaoNome(e.target.value)}
+                              placeholder="Ex: Copão Red Bull + Whisky"
+                              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-zinc-400 block mb-1">Volume da Garrafa (ml)</label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={copaoBottleMl}
+                              onChange={(e) => setCopaoBottleMl(Math.max(1, Number(e.target.value) || 1000))}
+                              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-zinc-400 block mb-1">Volume da Dose (ml)</label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={copaoDoseMl}
+                              onChange={(e) => {
+                                const d = Math.max(1, Number(e.target.value) || 60);
+                                setCopaoDoseMl(d);
+                                setCopaoItens((prev) =>
+                                  prev.map((it) =>
+                                    it.papel === 'OBRIGATORIO' && it.unidadeMedida === 'ML'
+                                      ? { ...it, quantidade: d }
+                                      : it
+                                  )
+                                );
+                              }}
+                              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-emerald-400 font-bold block mb-1">Preço do Copão (R$) — Fixo</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0.01}
+                              value={copaoPreco}
+                              onChange={(e) => setCopaoPreco(Number(e.target.value))}
+                              className="w-full bg-zinc-900 border border-emerald-500/40 rounded-lg px-2.5 py-1.5 text-xs text-emerald-400 font-mono font-bold"
+                            />
+                          </div>
+                          <div className="flex items-end">
+                            <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer pb-1.5">
+                              <input
+                                type="checkbox"
+                                checked={copaoAtivo}
+                                onChange={(e) => setCopaoAtivo(e.target.checked)}
+                                className="rounded text-amber-500"
+                              />
+                              <span>Copão Ativo no PDV</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        {/* Busca de Itens do Copão */}
+                        <div className="space-y-2 border-t border-zinc-800 pt-2.5">
+                          <label className="text-[10px] text-amber-300 font-bold uppercase block">
+                            Itens do Copão (copo, gelo, energético, etc.)
+                          </label>
+                          <input
+                            type="text"
+                            value={copaoItemSearch}
+                            onChange={(e) => setCopaoItemSearch(e.target.value)}
+                            placeholder="Buscar produto do estoque para adicionar..."
+                            className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                          />
+                          {copaoItemSearch.trim() && (
+                            <div className="max-h-28 overflow-y-auto bg-zinc-900 border border-zinc-800 rounded-lg divide-y divide-zinc-800">
+                              {products
+                                .filter((p) => p.name.toLowerCase().includes(copaoItemSearch.toLowerCase()))
+                                .slice(0, 8)
+                                .map((p) => (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setCopaoItens((prev) => [
+                                        ...prev,
+                                        {
+                                          id: `citem-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                                          produtoId: p.id,
+                                          produtoNome: p.name,
+                                          papel: 'OPCIONAL',
+                                          quantidade: p.isFractionable ? 250 : 1,
+                                          unidadeMedida: p.isFractionable ? 'ML' : 'UN',
+                                          controleEstoqueAtivo: true,
+                                        },
+                                      ]);
+                                      setCopaoItemSearch('');
+                                    }}
+                                    className="w-full px-2.5 py-1.5 text-left text-[11px] text-zinc-200 hover:bg-zinc-800 flex justify-between cursor-pointer"
+                                  >
+                                    <span>+ {p.name}</span>
+                                    <span className="font-mono text-zinc-400">{p.stockUnits} un</span>
+                                  </button>
+                                ))}
+                            </div>
+                          )}
+
+                          {copaoItens.map((it, idx) => (
+                            <div key={it.id} className="grid grid-cols-12 gap-1.5 items-center bg-zinc-900 p-2 rounded-lg border border-zinc-800">
+                              <span className="col-span-5 text-[11px] text-white truncate">{it.produtoNome}</span>
+                              <input
+                                type="number"
+                                min={1}
+                                value={it.quantidade}
+                                onChange={(e) =>
+                                  setCopaoItens((prev) =>
+                                    prev.map((row, i) => (i === idx ? { ...row, quantidade: Math.max(1, Number(e.target.value) || 1) } : row))
+                                  )
+                                }
+                                className="col-span-2 bg-zinc-950 border border-zinc-700 rounded px-1.5 py-1 text-[11px] text-white font-mono"
+                              />
+                              <select
+                                value={it.unidadeMedida}
+                                onChange={(e) =>
+                                  setCopaoItens((prev) =>
+                                    prev.map((row, i) => (i === idx ? { ...row, unidadeMedida: e.target.value as 'ML' | 'UN' } : row))
+                                  )
+                                }
+                                className="col-span-2 bg-zinc-950 border border-zinc-700 rounded px-1 py-1 text-[11px] text-white font-mono"
+                              >
+                                <option value="ML">ML</option>
+                                <option value="UN">UN</option>
+                              </select>
+                              <label className="col-span-2 flex items-center gap-1 text-[10px] text-zinc-400">
+                                <input
+                                  type="checkbox"
+                                  checked={it.controleEstoqueAtivo}
+                                  onChange={(e) =>
+                                    setCopaoItens((prev) =>
+                                      prev.map((row, i) => (i === idx ? { ...row, controleEstoqueAtivo: e.target.checked } : row))
+                                    )
+                                  }
+                                />
+                                <span>Est.</span>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => setCopaoItens((prev) => prev.filter((_, i) => i !== idx))}
+                                className="col-span-1 text-rose-400 hover:text-rose-300 text-xs font-bold cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 

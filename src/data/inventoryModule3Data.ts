@@ -8,12 +8,15 @@ import {
   InventarioCego, 
   VasilhameSaldo, 
   CategoryItem, 
-  MovimentacaoEstoque 
+  MovimentacaoEstoque,
+  CopaoRecord
 } from '../types';
 
 export const INITIAL_RECIPIENTES_ABERTOS: RecipienteAberto[] = [];
 
 export const INITIAL_FICHAS_TECNICAS: FichaTecnicaCombo[] = [];
+
+export const INITIAL_COPOES: CopaoRecord[] = [];
 
 export const INITIAL_TORNEIRAS_CHOPP: TorneiraChopp[] = [];
 
@@ -63,6 +66,15 @@ export const INITIAL_CATEGORIES: CategoryItem[] = [
     color: 'purple',
     defaultMarkupPercent: 80,
     iconName: 'Layers',
+  },
+  {
+    id: 'cat-copao',
+    name: 'Copão',
+    slug: 'copao',
+    description: 'Copões montados com dose principal fracionada e complementos do estoque',
+    color: 'amber',
+    defaultMarkupPercent: 75,
+    iconName: 'Wine',
   },
   {
     id: 'cat-gelo-petiscos',

@@ -39,6 +39,7 @@ export const STORAGE_KEYS = {
   TABLES: `${STORAGE_PREFIX}tables`,
   CATEGORIES: `${STORAGE_PREFIX}categories`,
   FICHAS_TECNICAS: `${STORAGE_PREFIX}fichas_tecnicas`,
+  COPOES: `${STORAGE_PREFIX}copoes`,
   SMART_COMBOS: `${STORAGE_PREFIX}smart_combos`,
   RECIPIENTES_ABERTOS: `${STORAGE_PREFIX}recipientes_abertos`,
   PERDAS_ESTOQUE: `${STORAGE_PREFIX}perdas_estoque`,

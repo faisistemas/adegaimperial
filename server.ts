@@ -342,7 +342,55 @@ async function startServer() {
             }
             continue;
           }
-          if (item.product && item.product.id && !String(item.product.id).startsWith('scombo-sale-')) {
+          if (item.copaoSnapshot && Array.isArray(item.copaoSnapshot.composicao)) {
+            const copaoQty = Math.max(1, Number(item.quantity) || 1);
+            for (const comp of item.copaoSnapshot.composicao) {
+              if (!comp?.produtoId || comp.controleEstoqueAtivo === false) continue;
+              try {
+                const { data: existingComp } = await supabase
+                  .from('produtos')
+                  .select('stock_units, open_bottle_volume_ml, bottle_volume_ml')
+                  .eq('id', comp.produtoId)
+                  .maybeSingle();
+                if (!existingComp) continue;
+                const deduct = (Number(comp.quantidade) || 0) * copaoQty;
+                if (deduct <= 0) continue;
+
+                if (comp.unidadeMedida === 'ML') {
+                  const bottleVol = Number(existingComp.bottle_volume_ml) || Number(item.copaoSnapshot.bottleVolumeMl) || 1000;
+                  let openMl = Math.max(0, Number(existingComp.open_bottle_volume_ml) || 0);
+                  let sealed = Math.max(0, Number(existingComp.stock_units) || 0);
+                  if (openMl >= deduct) {
+                    openMl -= deduct;
+                  } else {
+                    const deficit = deduct - openMl;
+                    const toOpen = Math.ceil(deficit / bottleVol);
+                    if (sealed >= toOpen) {
+                      sealed -= toOpen;
+                      openMl = toOpen * bottleVol - deficit;
+                    } else {
+                      sealed = 0;
+                      openMl = 0;
+                    }
+                  }
+                  await supabase
+                    .from('produtos')
+                    .update({ stock_units: sealed, open_bottle_volume_ml: openMl, updated_at: new Date().toISOString() })
+                    .eq('id', comp.produtoId);
+                } else {
+                  const nextStock = Math.max(0, Number(existingComp.stock_units || 0) - deduct);
+                  await supabase
+                    .from('produtos')
+                    .update({ stock_units: nextStock, updated_at: new Date().toISOString() })
+                    .eq('id', comp.produtoId);
+                }
+              } catch (errComp: any) {
+                console.warn('[Sync Copao Stock Warning]', errComp.message);
+              }
+            }
+            continue;
+          }
+          if (item.product && item.product.id && !String(item.product.id).startsWith('scombo-sale-') && !String(item.product.id).startsWith('copao-sale-')) {
             const p = item.product;
             try {
               const { data: existingProd } = await supabase

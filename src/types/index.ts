@@ -104,6 +104,7 @@ export interface CartItem {
   totalPrice: number;
   notes?: string;
   comboSelection?: SmartComboSaleSelection;
+  copaoSnapshot?: CopaoSaleSnapshot;
 }
 
 export type SinglePaymentMethod = 'PIX' | 'TEF_CREDITO' | 'TEF_DEBITO' | 'DINHEIRO' | 'VOUCHER' | 'COMANDA';
@@ -761,6 +762,41 @@ export interface FichaTecnicaCombo {
   copoDescartavelIncluso: boolean;
   geloIncluso: boolean;
   itens: FichaTecnicaItem[];
+}
+
+export interface CopaoItem {
+  id: string;
+  produtoId: string;
+  produtoNome: string;
+  papel: 'OBRIGATORIO' | 'OPCIONAL';
+  quantidade: number;
+  unidadeMedida: 'ML' | 'UN';
+  controleEstoqueAtivo: boolean;
+  custoUnitarioEstimado?: number;
+}
+
+export interface CopaoRecord {
+  id: string;
+  nome: string;
+  categoria: 'Copão';
+  ativo: boolean;
+  bebidaPrincipalId: string;
+  bebidaPrincipalNome: string;
+  volumeGarrafaMl: number;
+  volumeDoseMl: number;
+  precoCopao: number;
+  itens: CopaoItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CopaoSaleSnapshot {
+  copaoId: string;
+  copaoName: string;
+  bottleVolumeMl: number;
+  doseVolumeMl: number;
+  precoVenda: number;
+  composicao: CopaoItem[];
 }
 
 export type PerdaEstoqueTipo = 

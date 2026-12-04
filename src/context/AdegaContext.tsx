@@ -7,6 +7,7 @@ import {
 } from '../utils/storage';
 import { getSupabaseClient } from '../lib/supabase';
 import { getUnitsPerPackage } from '../utils/packaging';
+import { getEffectiveBottleVolumeMl } from '../utils/copaoUtils';
 import { parseOrderTimestamp } from '../utils/thermalPrinter';
 import { getReturnableQuantitiesByProduct, getReturnsForOrder } from '../utils/salesFinancials';
 import { 
@@ -22,7 +23,7 @@ import {
   DevolucaoVenda, DevolucaoItem, ReservaMesaAmbiente, NotificacaoReserva,
   Fornecedor, PedidoCompra, ItemPedidoCompra, StatusPedidoCompra, 
   RecebimentoMercadoria, ItemConferenciaRecebimento, StatusRecebimento,
-  SmartCombo
+  SmartCombo, CopaoRecord
 } from '../types';
 import { 
   INITIAL_STORES, INITIAL_USERS, INITIAL_PRODUCTS, INITIAL_TABLES, INITIAL_CUSTOMERS,
@@ -32,6 +33,7 @@ import {
 import { 
   INITIAL_RECIPIENTES_ABERTOS, 
   INITIAL_FICHAS_TECNICAS, 
+  INITIAL_COPOES,
   INITIAL_TORNEIRAS_CHOPP, 
   INITIAL_VASILHAMES, 
   INITIAL_PRODUTO_LOTES, 
@@ -233,6 +235,13 @@ interface AdegaContextType {
   saveSmartCombo: (combo: Omit<SmartCombo, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => SmartCombo;
   toggleSmartComboStatus: (comboId: string) => void;
   deleteSmartCombo: (comboId: string) => void;
+
+  // Módulo Copão (5. Especialidades da Adega)
+  copoes: CopaoRecord[];
+  salvarCopao: (copao: Omit<CopaoRecord, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => CopaoRecord;
+  duplicarCopao: (copaoId: string) => CopaoRecord | null;
+  toggleCopaoAtivo: (copaoId: string) => void;
+  excluirCopao: (copaoId: string) => void;
   venderChoppTorneira: (torneiraId: string, volumeLitros: number) => { success: boolean; message: string };
   ajustarFatorPerdaEspuma: (torneiraId: string, novoFatorPercent: number) => void;
   registrarPerdaEstoque: (
@@ -569,6 +578,7 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Módulo 3: Estoque Avançado, Fichas Técnicas, Lotes, Chopeiras e Cascos
   const [recipientesAbertos, setRecipientesAbertos] = useState<RecipienteAberto[]>(() => loadFromStorage(STORAGE_KEYS.RECIPIENTES_ABERTOS, INITIAL_RECIPIENTES_ABERTOS));
   const [fichasTecnicas, setFichasTecnicas] = useState<FichaTecnicaCombo[]>(() => loadFromStorage(STORAGE_KEYS.FICHAS_TECNICAS, INITIAL_FICHAS_TECNICAS));
+  const [copoes, setCopoes] = useState<CopaoRecord[]>(() => loadFromStorage(STORAGE_KEYS.COPOES, INITIAL_COPOES));
   const [smartCombos, setSmartCombos] = useState<SmartCombo[]>(() => loadFromStorage(STORAGE_KEYS.SMART_COMBOS, []));
   const [torneirasChopp, setTorneirasChopp] = useState<TorneiraChopp[]>(() => loadFromStorage(STORAGE_KEYS.TORNEIRAS_CHOPP, INITIAL_TORNEIRAS_CHOPP));
   const [vasilhames, setVasilhames] = useState<VasilhameSaldo[]>(() => loadFromStorage(STORAGE_KEYS.VASILHAMES, INITIAL_VASILHAMES));
@@ -576,7 +586,15 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [perdasEstoque, setPerdasEstoque] = useState<PerdaEstoqueRecord[]>(() => loadFromStorage(STORAGE_KEYS.PERDAS_ESTOQUE, INITIAL_PERDAS_ESTOQUE));
   const [transferenciasLojas, setTransferenciasLojas] = useState<TransferenciaLojas[]>(INITIAL_TRANSFERENCIAS_LOJAS);
   const [inventarios, setInventarios] = useState<InventarioCego[]>(INITIAL_INVENTARIOS_CEGOS);
-  const [categories, setCategories] = useState<CategoryItem[]>(() => loadFromStorage(STORAGE_KEYS.CATEGORIES, INITIAL_CATEGORIES));
+  const [categories, setCategories] = useState<CategoryItem[]>(() => {
+    const loaded = loadFromStorage<CategoryItem[]>(STORAGE_KEYS.CATEGORIES, INITIAL_CATEGORIES);
+    const map = new Map<string, CategoryItem>();
+    INITIAL_CATEGORIES.forEach((c) => map.set(c.slug, c));
+    (loaded || []).forEach((c) => {
+      if (c && c.slug) map.set(c.slug, c);
+    });
+    return Array.from(map.values());
+  });
   const [movimentacoesEstoque, setMovimentacoesEstoque] = useState<MovimentacaoEstoque[]>(() => loadFromStorage(STORAGE_KEYS.MOVIMENTACOES_ESTOQUE, INITIAL_MOVIMENTACOES_ESTOQUE));
 
   // Módulo 4: Atendimento, Salão, Delivery, KDS, RFID, Roteirização & Fidelidade
@@ -1067,6 +1085,25 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               });
               const merged = Array.from(map.values());
               saveToStorage(STORAGE_KEYS.SMART_COMBOS, merged);
+              return merged;
+            });
+          }
+
+          const { data: copoesRow, error: copoesErr } = await sb
+            .from('pedidos')
+            .select('items')
+            .eq('id', 'SYS_CONFIG_COPOES')
+            .maybeSingle();
+
+          if (!copoesErr && copoesRow && Array.isArray(copoesRow.items)) {
+            setCopoes((prev) => {
+              const map = new Map<string, CopaoRecord>();
+              prev.forEach((c) => map.set(c.id, c));
+              (copoesRow.items as CopaoRecord[]).forEach((c) => {
+                if (c && c.id) map.set(c.id, c);
+              });
+              const merged = Array.from(map.values());
+              saveToStorage(STORAGE_KEYS.COPOES, merged);
               return merged;
             });
           }
@@ -1729,17 +1766,18 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  // Cálculo puro do débito por volume (ML) — usado para doses avulsas e insumos de combos
+  // Cálculo puro do débito por volume (ML) — usado para doses avulsas, copões e insumos de combos
   const computeMlDeduction = (
     prod: Product,
     totalMlNeeded: number,
     orderId?: string,
     operatorName?: string,
-    notesOverride?: string
+    notesOverride?: string,
+    bottleVolumeOverrideMl?: number
   ): { updatedProduct: Product; audit: DoseAuditLog } => {
-    const bottleCapacity = prod.bottleVolumeMl || 1000;
-    let currentOpenMl = prod.openBottleVolumeMl ?? bottleCapacity;
-    let sealedUnits = Number(prod.stockUnits) || 0;
+    const bottleCapacity = getEffectiveBottleVolumeMl(prod, bottleVolumeOverrideMl);
+    let currentOpenMl = Math.max(0, Number(prod.openBottleVolumeMl) || 0);
+    let sealedUnits = Math.max(0, Number(prod.stockUnits) || 0);
 
     if (currentOpenMl >= totalMlNeeded) {
       currentOpenMl -= totalMlNeeded;
@@ -2323,6 +2361,84 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  const salvarCopao = (
+    copaoInput: Omit<CopaoRecord, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+  ): CopaoRecord => {
+    const nowIso = new Date().toISOString();
+    const existing = copaoInput.id ? copoes.find((c) => c.id === copaoInput.id) : undefined;
+    const saved: CopaoRecord = {
+      ...copaoInput,
+      id: existing?.id || copaoInput.id || `copao-${Date.now()}`,
+      categoria: 'Copão',
+      ativo: copaoInput.ativo ?? true,
+      volumeGarrafaMl: Math.max(1, Number(copaoInput.volumeGarrafaMl) || 1000),
+      volumeDoseMl: Math.max(1, Number(copaoInput.volumeDoseMl) || 50),
+      precoCopao: Math.max(0, Number(copaoInput.precoCopao) || 0),
+      itens: copaoInput.itens || [],
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    const nextCopoes = existing
+      ? copoes.map((c) => (c.id === saved.id ? saved : c))
+      : [saved, ...copoes];
+
+    setCopoes(nextCopoes);
+    saveToStorage(STORAGE_KEYS.COPOES, nextCopoes);
+    syncSystemConfigToSupabase('SYS_CONFIG_COPOES', nextCopoes);
+    setNotifications((prev) => [
+      `Copão "${saved.nome}" ${existing ? 'atualizado' : 'cadastrado'} com sucesso (R$ ${saved.precoCopao.toFixed(2)}).`,
+      ...prev,
+    ]);
+    return saved;
+  };
+
+  const duplicarCopao = (copaoId: string): CopaoRecord | null => {
+    const original = copoes.find((c) => c.id === copaoId);
+    if (!original) return null;
+    const copy = salvarCopao({
+      nome: `${original.nome} (Cópia)`,
+      categoria: 'Copão',
+      ativo: original.ativo,
+      bebidaPrincipalId: original.bebidaPrincipalId,
+      bebidaPrincipalNome: original.bebidaPrincipalNome,
+      volumeGarrafaMl: original.volumeGarrafaMl,
+      volumeDoseMl: original.volumeDoseMl,
+      precoCopao: original.precoCopao,
+      itens: original.itens.map((it, idx) => ({
+        ...it,
+        id: `citem-${Date.now()}-${idx}`,
+      })),
+    });
+    return copy;
+  };
+
+  const toggleCopaoAtivo = (copaoId: string) => {
+    const target = copoes.find((c) => c.id === copaoId);
+    if (!target) return;
+    const nextCopoes = copoes.map((c) =>
+      c.id === copaoId ? { ...c, ativo: !c.ativo, updatedAt: new Date().toISOString() } : c
+    );
+    setCopoes(nextCopoes);
+    saveToStorage(STORAGE_KEYS.COPOES, nextCopoes);
+    syncSystemConfigToSupabase('SYS_CONFIG_COPOES', nextCopoes);
+    setNotifications((prev) => [
+      `Copão "${target.nome}" ${target.ativo ? 'desativado' : 'ativado'}.`,
+      ...prev,
+    ]);
+  };
+
+  const excluirCopao = (copaoId: string) => {
+    const target = copoes.find((c) => c.id === copaoId);
+    const nextCopoes = copoes.filter((c) => c.id !== copaoId);
+    setCopoes(nextCopoes);
+    saveToStorage(STORAGE_KEYS.COPOES, nextCopoes);
+    syncSystemConfigToSupabase('SYS_CONFIG_COPOES', nextCopoes);
+    if (target) {
+      setNotifications((prev) => [`Copão "${target.nome}" removido.`, ...prev]);
+    }
+  };
+
   const venderChoppTorneira = (torneiraId: string, volumeLitros: number): { success: boolean; message: string } => {
     const tap = torneirasChopp.find(t => t.id === torneiraId);
     if (!tap) return { success: false, message: 'Torneira não encontrada.' };
@@ -2681,6 +2797,92 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   : v
               )
             );
+          }
+        });
+        return;
+      }
+
+      // 0.5 Venda de Copão (Especialidades da Adega: preço fixo + baixa automática de cada componente ativo)
+      if (item.copaoSnapshot) {
+        const copaoQty = Math.max(1, Number(item.quantity) || 1);
+        (item.copaoSnapshot.composicao || []).forEach((comp, compIdx) => {
+          if (comp.controleEstoqueAtivo === false) return;
+          const qtdNecessaria = Math.max(0, Number(comp.quantidade) || 0) * copaoQty;
+          if (qtdNecessaria <= 0) return;
+
+          const targetProd = workingProducts.get(comp.produtoId);
+          if (!targetProd) return;
+
+          if (comp.unidadeMedida === 'ML') {
+            const sealedBefore = Number(targetProd.stockUnits) || 0;
+            const bottleOverride =
+              compIdx === 0 || comp.papel === 'OBRIGATORIO'
+                ? item.copaoSnapshot?.bottleVolumeMl
+                : undefined;
+            const { updatedProduct, audit } = computeMlDeduction(
+              targetProd,
+              qtdNecessaria,
+              newOrder.id,
+              currentUser.name,
+              `Copão "${item.copaoSnapshot?.copaoName}" (${comp.papel}): ${qtdNecessaria}ml debitados (${newOrder.code}).`,
+              bottleOverride
+            );
+            workingProducts.set(targetProd.id, updatedProduct);
+            saleDoseAudits.push(audit);
+            changedProductIds.add(targetProd.id);
+
+            const bottlesConsumed = Math.max(0, sealedBefore - updatedProduct.stockUnits);
+            if (bottlesConsumed > 0) {
+              saleStockMovements.push({
+                id: `mov-copao-ml-${Date.now()}-${compIdx}-${Math.floor(Math.random() * 1000)}`,
+                lojaId: activeStore.id,
+                produtoId: targetProd.id,
+                produtoNome: targetProd.name,
+                tipo: 'SAIDA_VENDA',
+                quantidade: -bottlesConsumed,
+                saldoAnterior: sealedBefore,
+                saldoPosterior: updatedProduct.stockUnits,
+                dataHora: movTimeStr,
+                usuarioNome: currentUser.name,
+                documentoRef: newOrder.code,
+                motivo: `Abertura p/ Copão "${item.copaoSnapshot?.copaoName}" (${qtdNecessaria}ml) - Pedido ${newOrder.code}`,
+                custoUnitario: Number(targetProd.costPrice) || 0,
+              });
+            }
+          } else {
+            const saldoAnterior = Number(targetProd.stockUnits) || 0;
+            const saldoPosterior = Math.max(0, saldoAnterior - qtdNecessaria);
+            workingProducts.set(targetProd.id, {
+              ...targetProd,
+              stockUnits: saldoPosterior,
+            });
+            changedProductIds.add(targetProd.id);
+
+            saleStockMovements.push({
+              id: `mov-copao-${Date.now()}-${compIdx}-${Math.floor(Math.random() * 1000)}`,
+              lojaId: activeStore.id,
+              produtoId: targetProd.id,
+              produtoNome: targetProd.name,
+              tipo: 'SAIDA_VENDA',
+              quantidade: -qtdNecessaria,
+              saldoAnterior,
+              saldoPosterior,
+              dataHora: movTimeStr,
+              usuarioNome: currentUser.name,
+              documentoRef: newOrder.code,
+              motivo: `Venda Copão "${item.copaoSnapshot?.copaoName}" (${comp.papel}) - Pedido ${newOrder.code}`,
+              custoUnitario: Number(comp.custoUnitarioEstimado || targetProd.costPrice) || 0,
+            });
+
+            if (targetProd.exigeVasilhame) {
+              setVasilhames((vas) =>
+                vas.map((v) =>
+                  v.produtoId === targetProd.id
+                    ? { ...v, garrafasCheiasComCasco: Math.max(0, v.garrafasCheiasComCasco - qtdNecessaria) }
+                    : v
+                )
+              );
+            }
           }
         });
         return;
@@ -3129,6 +3331,51 @@ export const AdegaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 usuarioNome: currentUser.name,
                 documentoRef: `DEV-${order.code}`,
               });
+              return updated;
+            })
+          );
+          if (returnedProductsList.length > 0) {
+            void syncProductsStockToCloud(returnedProductsList);
+          }
+        } else if (orderItem.copaoSnapshot && orderItem.copaoSnapshot.composicao?.length > 0) {
+          const returnedProductsList: Product[] = [];
+          const retUnitsByProd = new Map<string, number>();
+          const retMlByProd = new Map<string, number>();
+          orderItem.copaoSnapshot.composicao.forEach((comp) => {
+            if (comp.controleEstoqueAtivo === false) return;
+            const qty = (Number(comp.quantidade) || 0) * effectiveQty;
+            if (qty <= 0) return;
+            if (comp.unidadeMedida === 'ML') {
+              retMlByProd.set(comp.produtoId, (retMlByProd.get(comp.produtoId) || 0) + qty);
+            } else {
+              retUnitsByProd.set(comp.produtoId, (retUnitsByProd.get(comp.produtoId) || 0) + qty);
+            }
+          });
+          setProducts((prev) =>
+            prev.map((p) => {
+              const addUnits = retUnitsByProd.get(p.id) || 0;
+              const addMl = retMlByProd.get(p.id) || 0;
+              if (addUnits <= 0 && addMl <= 0) return p;
+              const updated: Product = {
+                ...p,
+                stockUnits: p.stockUnits + addUnits,
+                openBottleVolumeMl: addMl > 0 ? Math.max(0, Number(p.openBottleVolumeMl) || 0) + addMl : p.openBottleVolumeMl,
+              };
+              returnedProductsList.push(updated);
+              if (addUnits > 0) {
+                registrarMovimentacaoEstoque({
+                  lojaId: activeStore.id,
+                  produtoId: p.id,
+                  produtoNome: p.name,
+                  tipo: 'AJUSTE_POSITIVO',
+                  quantidade: addUnits,
+                  saldoAnterior: p.stockUnits,
+                  saldoPosterior: updated.stockUnits,
+                  motivo: `Devolução Copão "${orderItem.copaoSnapshot?.copaoName}" (${order.code})`,
+                  usuarioNome: currentUser.name,
+                  documentoRef: `DEV-${order.code}`,
+                });
+              }
               return updated;
             })
           );
@@ -5719,6 +5966,11 @@ Acerto Liquidado por: ${currentUser.name}
         saveSmartCombo,
         toggleSmartComboStatus,
         deleteSmartCombo,
+        copoes,
+        salvarCopao,
+        duplicarCopao,
+        toggleCopaoAtivo,
+        excluirCopao,
         venderChoppTorneira,
         ajustarFatorPerdaEspuma,
         registrarPerdaEstoque,

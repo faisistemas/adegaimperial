@@ -858,7 +858,9 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                   {(selectedOrderDetails.items || []).map((it, idx) => {
                     const isPack = it.saleMode === 'FARDO';
                     const packUnits = it.unitsPerPack || it.product?.unitsPerPackage || it.product?.fatorConversaoEmbalagem || 1;
-                    const modeLabel = it.comboSelection
+                    const modeLabel = it.copaoSnapshot
+                      ? `Copão (${it.copaoSnapshot.doseVolumeMl}ml / ${it.copaoSnapshot.bottleVolumeMl}ml)`
+                      : it.comboSelection
                       ? `Combo (${it.comboSelection.comboCategory})`
                       : it.isDose
                       ? 'Dose Fracionada'
@@ -872,6 +874,15 @@ export const ConsultaVendasDevolucoesTab: React.FC = () => {
                         <div className="text-[10px] text-zinc-500">
                           {modeLabel} @ R$ {(it.unitPrice || (it.totalPrice / (it.quantity || 1)) || 0).toFixed(2)}
                         </div>
+                        {it.copaoSnapshot && (
+                          <div className="text-[10px] text-amber-300/90 mt-0.5 space-y-0.5">
+                            {it.copaoSnapshot.composicao.map((comp, cIdx) => (
+                              <div key={cIdx}>
+                                • {comp.quantidade * (it.quantity || 1)}{comp.unidadeMedida} {comp.produtoNome} ({comp.papel})
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         {it.comboSelection && (
                           <div className="text-[10px] text-zinc-400 mt-0.5 space-y-0.5">
                             {it.comboSelection.chosenComponents.map((comp, cIdx) => (

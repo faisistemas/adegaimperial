@@ -7,7 +7,7 @@ import {
   ChevronLeft, ChevronRight, Layers
 } from 'lucide-react';
 import { useAdega } from '../../context/AdegaContext';
-import { CartItem, CartSaleMode, Product, Order, PaymentDetails, SmartCombo } from '../../types';
+import { CartItem, CartSaleMode, Product, Order, PaymentDetails, SmartCombo, CopaoRecord } from '../../types';
 import {
   getStockBreakdown,
   canSellByUnit,
@@ -21,6 +21,10 @@ import {
   computeMaxAssemblableCombos,
   validateComboStock,
 } from '../../utils/smartCombos';
+import {
+  computeMaxCopoesDisponiveis,
+  validateCopaoStock,
+} from '../../utils/copaoUtils';
 import { ScaleModal } from './ScaleModal';
 import { CheckoutModal } from './CheckoutModal';
 import { ThermalReceiptModal } from './ThermalReceiptModal';
@@ -35,6 +39,7 @@ export const PdvView: React.FC = () => {
   const { 
     products, 
     smartCombos,
+    copoes,
     categories: contextCategories,
     completeSale, 
     activeStore, 
@@ -205,6 +210,20 @@ export const PdvView: React.FC = () => {
     return matchesCat && matchesSearch;
   });
 
+  const filteredCopoes = (copoes || []).filter((copao) => {
+    if (!copao.ativo) return false;
+    const matchesCat =
+      selectedCategory === 'all' ||
+      selectedCategory.toLowerCase() === 'copao' ||
+      selectedCategory.toLowerCase() === 'combos';
+    const matchesSearch =
+      !searchQuery.trim() ||
+      copao.nome.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      copao.bebidaPrincipalNome.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      copao.itens.some((it) => it.produtoNome.toLowerCase().includes(searchQuery.toLowerCase()));
+    return matchesCat && matchesSearch;
+  });
+
   const showStockAlert = (msg: string) => {
     setStockAlert(msg);
     setTimeout(() => setStockAlert(null), 3500);
@@ -221,6 +240,15 @@ export const PdvView: React.FC = () => {
         });
         return;
       }
+      if (it.copaoSnapshot) {
+        const copaoQty = Math.max(1, Number(it.quantity) || 1);
+        it.copaoSnapshot.composicao.forEach((comp) => {
+          if (comp.controleEstoqueAtivo === false || comp.unidadeMedida !== 'UN') return;
+          const used = (Number(comp.quantidade) || 0) * copaoQty;
+          if (used > 0) map.set(comp.produtoId, (map.get(comp.produtoId) || 0) + used);
+        });
+        return;
+      }
       if (it.isDose || it.weightKg) return;
       const factor = it.saleMode === 'FARDO'
         ? Math.max(1, Number(it.unitsPerPack) || 1)
@@ -228,6 +256,101 @@ export const PdvView: React.FC = () => {
       map.set(it.product.id, (map.get(it.product.id) || 0) + it.quantity * factor);
     });
     return map;
+  };
+
+  const getCartReservedMlMap = (items: CartItem[]): Map<string, number> => {
+    const map = new Map<string, number>();
+    items.forEach((it) => {
+      if (it.copaoSnapshot) {
+        const copaoQty = Math.max(1, Number(it.quantity) || 1);
+        it.copaoSnapshot.composicao.forEach((comp) => {
+          if (comp.controleEstoqueAtivo === false || comp.unidadeMedida !== 'ML') return;
+          const usedMl = (Number(comp.quantidade) || 0) * copaoQty;
+          if (usedMl > 0) map.set(comp.produtoId, (map.get(comp.produtoId) || 0) + usedMl);
+        });
+      }
+    });
+    return map;
+  };
+
+  const handleAddCopaoToCart = (copao: CopaoRecord) => {
+    const existingIdx = cartItems.findIndex(
+      (it) => it.copaoSnapshot && it.copaoSnapshot.copaoId === copao.id
+    );
+    const nextQty = existingIdx >= 0 ? cartItems[existingIdx].quantity + 1 : 1;
+    const otherItems = existingIdx >= 0 ? cartItems.filter((_, i) => i !== existingIdx) : cartItems;
+    const reservedUnits = getCartReservedUnitsMap(otherItems);
+    const reservedMl = getCartReservedMlMap(otherItems);
+
+    const validation = validateCopaoStock(copao, nextQty, products, reservedUnits, reservedMl);
+    if (!validation.valid) {
+      playErrorBuzz();
+      const missingStr = validation.missing
+        .map((m) => `${m.produtoNome} (precisa ${m.required}${m.unidadeMedida}, disp. ${m.available}${m.unidadeMedida})`)
+        .join(', ');
+      showStockAlert(`${validation.message}${missingStr ? ` Faltam: ${missingStr}` : ''}`);
+      return;
+    }
+
+    playSuccessBeep();
+    if (existingIdx >= 0) {
+      setCartItems((prev) =>
+        prev.map((it, idx) =>
+          idx === existingIdx
+            ? {
+                ...it,
+                quantity: nextQty,
+                totalPrice: Number((nextQty * copao.precoCopao).toFixed(2)),
+              }
+            : it
+        )
+      );
+      return;
+    }
+
+    const baseProdImg =
+      products.find((p) => p.id === copao.bebidaPrincipalId)?.image ||
+      'https://images.unsplash.com/photo-1514362545857-3bc16c4c7d1b?w=500&auto=format&fit=crop&q=80';
+
+    const virtualCopaoProduct: Product = {
+      id: `copao-sale-${copao.id}-${Date.now()}`,
+      name: copao.nome,
+      barcode: copao.id,
+      category: 'copao',
+      subcategory: 'Copão',
+      price: copao.precoCopao,
+      costPrice: 0,
+      image: baseProdImg,
+      tipoProduto: 'COMBO',
+      tipoEmbalagem: 'COMBO',
+      isFractionable: false,
+      stockUnits: 0,
+      minStockAlert: 0,
+      ncm: '2208.90.00',
+      cfop: '5.405',
+      cstIcms: '500',
+    };
+
+    setCartItems((prev) => [
+      ...prev,
+      {
+        product: virtualCopaoProduct,
+        quantity: 1,
+        isDose: false,
+        unitPrice: copao.precoCopao,
+        discount: 0,
+        totalPrice: Number(copao.precoCopao.toFixed(2)),
+        notes: copao.itens.map((c) => `${c.quantidade}${c.unidadeMedida} ${c.produtoNome}`).join(' + '),
+        copaoSnapshot: {
+          copaoId: copao.id,
+          copaoName: copao.nome,
+          bottleVolumeMl: copao.volumeGarrafaMl,
+          doseVolumeMl: copao.volumeDoseMl,
+          precoVenda: copao.precoCopao,
+          composicao: copao.itens.map((it) => ({ ...it })),
+        },
+      },
+    ]);
   };
 
   const getCartUnitsUsedForProduct = (productId: string, items: CartItem[]) => {
@@ -466,6 +589,37 @@ export const PdvView: React.FC = () => {
           playErrorBuzz();
           const missingText = validation.missing.map((m) => `${m.productName} (disp: ${m.available})`).join(', ');
           showStockAlert(`${validation.message} Faltam: ${missingText}`);
+          return prev;
+        }
+      } else if (targetItem.copaoSnapshot && delta > 0) {
+        const copaoRef = (copoes || []).find((c) => c.id === targetItem.copaoSnapshot?.copaoId) || {
+          id: targetItem.copaoSnapshot.copaoId,
+          nome: targetItem.copaoSnapshot.copaoName,
+          categoria: 'Copão' as const,
+          ativo: true,
+          bebidaPrincipalId: targetItem.copaoSnapshot.composicao[0]?.produtoId || '',
+          bebidaPrincipalNome: targetItem.copaoSnapshot.composicao[0]?.produtoNome || '',
+          volumeGarrafaMl: targetItem.copaoSnapshot.bottleVolumeMl,
+          volumeDoseMl: targetItem.copaoSnapshot.doseVolumeMl,
+          precoCopao: targetItem.copaoSnapshot.precoVenda,
+          itens: targetItem.copaoSnapshot.composicao,
+          createdAt: '',
+          updatedAt: '',
+        };
+        const otherItems = prev.filter((_, i) => i !== index);
+        const validation = validateCopaoStock(
+          copaoRef,
+          newQty,
+          products,
+          getCartReservedUnitsMap(otherItems),
+          getCartReservedMlMap(otherItems)
+        );
+        if (!validation.valid) {
+          playErrorBuzz();
+          const missingStr = validation.missing
+            .map((m) => `${m.produtoNome} (disp. ${m.available}${m.unidadeMedida})`)
+            .join(', ');
+          showStockAlert(`${validation.message} Faltam: ${missingStr}`);
           return prev;
         }
       } else if (!targetItem.isDose && !targetItem.weightKg && delta > 0) {
@@ -837,6 +991,66 @@ export const PdvView: React.FC = () => {
             );
           })}
 
+          {/* Cards de Copões (5. Especialidades da Adega) */}
+          {filteredCopoes.map((copao) => {
+            const maxCopoes = computeMaxCopoesDisponiveis(copao, products);
+            return (
+              <div
+                key={copao.id}
+                onClick={() => handleAddCopaoToCart(copao)}
+                className="bg-gradient-to-b from-amber-950/35 to-zinc-900 border border-amber-500/40 hover:border-amber-400 rounded-2xl p-3 flex flex-col justify-between transition-all cursor-pointer group shadow-sm hover:shadow-lg"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-1.5 mb-2">
+                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 truncate">
+                      Copão ({copao.volumeDoseMl}ml)
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border shrink-0 ${
+                        maxCopoes > 0
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                      }`}
+                    >
+                      {maxCopoes > 0 ? `${maxCopoes} disp.` : 'Sem estoque'}
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-zinc-950/80 border border-zinc-800/80 mb-2">
+                    <div className="flex items-center gap-1.5 text-amber-300 mb-1">
+                      <Wine className="w-4 h-4 shrink-0" />
+                      <h3 className="font-bold text-xs text-zinc-100 line-clamp-2 leading-tight">{copao.nome}</h3>
+                    </div>
+                    <p className="text-[10px] text-zinc-400 line-clamp-2 leading-snug">
+                      {copao.itens.map((c) => `${c.quantidade}${c.unidadeMedida} ${c.produtoNome}`).join(' + ')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-2.5 border-t border-zinc-800/80 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] text-amber-300 block">Preço Copão:</span>
+                    <span className="text-sm font-bold font-mono text-emerald-400">
+                      R$ {copao.precoCopao.toFixed(2)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={maxCopoes <= 0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleAddCopaoToCart(copao);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Vender</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
           {(filteredProducts || []).map((product) => {
             const openBottlePercent = product.isFractionable && product.bottleVolumeMl 
               ? Math.round(((product.openBottleVolumeMl || 0) / product.bottleVolumeMl) * 100)
@@ -1099,6 +1313,11 @@ export const PdvView: React.FC = () => {
                       <span className="text-cyan-400 font-medium font-mono">
                         {(item.weightKg ?? 0).toFixed(3)}kg (Balança)
                       </span>
+                    ) : item.copaoSnapshot ? (
+                      <span className="text-amber-300 font-semibold flex items-center gap-1">
+                        <Wine className="w-3 h-3" />
+                        Copão ({item.copaoSnapshot.doseVolumeMl}ml / {item.copaoSnapshot.bottleVolumeMl}ml)
+                      </span>
                     ) : item.comboSelection ? (
                       <span className="text-purple-300 font-semibold flex items-center gap-1">
                         <Layers className="w-3 h-3" />
@@ -1122,6 +1341,15 @@ export const PdvView: React.FC = () => {
                       {item.comboSelection.chosenComponents.map((c, idx) => (
                         <span key={idx} className="inline-block mr-2">
                           • {c.quantityPerCombo * item.quantity}x {c.productName}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {item.copaoSnapshot && (
+                    <div className="text-[10px] text-zinc-400 mt-1 leading-tight">
+                      {item.copaoSnapshot.composicao.map((c, idx) => (
+                        <span key={idx} className="inline-block mr-2">
+                          • {c.quantidade * item.quantity}{c.unidadeMedida} {c.produtoNome}
                         </span>
                       ))}
                     </div>

@@ -16,6 +16,7 @@ import { LotesValidadeTab } from './LotesValidadeTab';
 import { InventarioCegoTab } from './InventarioCegoTab';
 import { TransferenciasLojasTab } from './TransferenciasLojasTab';
 import { BancadaDosesTab } from './BancadaDosesTab';
+import { CopaoTab } from './CopaoTab';
 import { FichasTecnicasCombosTab } from './FichasTecnicasCombosTab';
 import { ChopeirasBarrisTab } from './ChopeirasBarrisTab';
 import { VasilhamesCascosTab } from './VasilhamesCascosTab';
@@ -29,6 +30,7 @@ export type EstoqueSubTab =
   | 'INVENTARIO'
   | 'TRANSFERENCIAS'
   | 'BANCADA' 
+  | 'COPAO'
   | 'COMBOS' 
   | 'CHOPP' 
   | 'VASILHAMES' 
@@ -48,7 +50,8 @@ export const EstoqueDosesView: React.FC = () => {
     produtoLotes,
     perdasEstoque,
     transferenciasLojas,
-    inventarios
+    inventarios,
+    copoes
   } = useAdega();
 
   const [activeSubTab, setActiveSubTab] = useState<EstoqueSubTab>('PRODUTOS');
@@ -173,6 +176,20 @@ export const EstoqueDosesView: React.FC = () => {
             <span>Bancada & Doses ({recipientesAbertos.filter(r => r.status === 'EM_USO').length})</span>
           </button>
 
+          {/* 7.5 Aba ▶ Copão (5. Especialidades da Adega) */}
+          <button
+            id="tab-estoque-copao"
+            onClick={() => setActiveSubTab('COPAO')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+              activeSubTab === 'COPAO'
+                ? 'bg-amber-500 text-zinc-950 shadow-md shadow-amber-500/20'
+                : 'bg-zinc-900 text-zinc-300 hover:text-white hover:bg-zinc-800'
+            }`}
+          >
+            <Wine className="w-4 h-4" />
+            <span>▶ Copão ({copoes.length})</span>
+          </button>
+
           {/* 8. Fichas Técnicas & Combos */}
           <button
             id="tab-estoque-combos"
@@ -253,6 +270,7 @@ export const EstoqueDosesView: React.FC = () => {
       {activeSubTab === 'INVENTARIO' && <InventarioCegoTab />}
       {activeSubTab === 'TRANSFERENCIAS' && <TransferenciasLojasTab />}
       {activeSubTab === 'BANCADA' && <BancadaDosesTab />}
+      {activeSubTab === 'COPAO' && <CopaoTab />}
       {activeSubTab === 'COMBOS' && <FichasTecnicasCombosTab />}
       {activeSubTab === 'CHOPP' && <ChopeirasBarrisTab />}
       {activeSubTab === 'VASILHAMES' && <VasilhamesCascosTab />}
